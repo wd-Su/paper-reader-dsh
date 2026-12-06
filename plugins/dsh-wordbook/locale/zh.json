@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "划词翻译词库",
+    "description": "在界面中选中任意文字，右上角弹出 DeepSeek 翻译卡片，并把每条记录规范写入 JSONL 词库，便于迁移和后处理。",
+    "detail": "docs/DETAIL.md"
+  }
+}

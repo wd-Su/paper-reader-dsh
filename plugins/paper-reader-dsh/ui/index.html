@@ -1,0 +1,111 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>论文阅读</title>
+  <link rel="stylesheet" href="./style.css">
+  <link rel="stylesheet" href="./reader.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand"><span class="book-logo" aria-hidden="true"></span><strong>论文阅读</strong><span class="crumb" id="crumb">我的书库</span></div>
+    <button id="back-dsh" class="quiet">返回 DSH <span aria-hidden="true">↗</span></button>
+  </header>
+  <main id="library" class="library">
+    <section class="hero">
+      <div class="hero-copy">
+        <div class="section-name"><span class="short-rule"></span> 我的书库</div>
+        <h1 id="hero-title">正在打开书库…</h1>
+        <p id="hero-detail">正在读取本机保存的论文。</p>
+        <div class="row"><button id="hero-action" class="primary" disabled>导入论文</button><button id="hero-extra" class="secondary" disabled>打开阅读示例</button></div>
+      </div>
+      <div class="paper-art" aria-hidden="true"><div class="sheet rear"></div><div class="sheet front"><i></i><b></b><b></b><em></em><b></b><b></b><em></em><b></b></div><div class="art-tag evidence">证据</div><div class="art-tag question">疑问</div></div>
+    </section>
+    <section class="shelf">
+      <div class="shelf-head"><div class="tabs" role="group" aria-label="书库视图"><button id="shelf-docs" aria-pressed="true">全部论文</button><button id="shelf-assets" aria-pressed="false">阅读资产</button></div><div class="row"><button id="shelf-groups" class="quiet">管理分类</button><button id="restore" class="quiet">恢复备份</button></div></div>
+      <div class="shelf-tools"><label class="searchbox"><span aria-hidden="true">⌕</span><input id="library-query" type="search" placeholder="搜索论文名称" aria-label="搜索论文名称"></label><span id="shelf-count" class="count"></span></div>
+      <div id="shelf-list" class="shelf-list" aria-live="polite"></div>
+    </section>
+  </main>
+  <main id="workspace" hidden>
+    <div class="paper-head"><button id="to-library" class="quiet">‹ 书库</button><div class="paper-title"><span id="paper-format"></span><h1 id="paper-title"></h1></div><button id="manage-doc" class="quiet small">管理</button><button id="export-menu" class="secondary small">导出</button>
+      <div class="reading-controls" role="group" aria-label="阅读布局">
+        <div class="compact-paging" id="compact-paging" hidden>
+          <button type="button" id="compact-prev" class="quiet" aria-label="上一页">‹</button><span id="compact-page"></span><button type="button" id="compact-next" class="quiet" aria-label="下一页">›</button>
+        </div>
+        <button id="toggle-tools" class="layout-toggle" type="button" aria-expanded="true" aria-controls="paper-reader-tools"><svg viewBox="0 0 20 20" aria-hidden="true"><rect x="2" y="3" width="16" height="14" rx="2"/><path d="M2 8h16"/></svg>工具栏</button>
+        <button id="toggle-notebook" class="layout-toggle" type="button" aria-expanded="true" aria-controls="reader-notebook"><svg viewBox="0 0 20 20" aria-hidden="true"><rect x="2" y="3" width="16" height="14" rx="2"/><path d="M12 3v14"/></svg>侧栏</button>
+        <button id="toggle-fullscreen" class="layout-toggle" type="button" aria-pressed="false"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M7 3H3v4m10-4h4v4M3 13v4h4m10-4v4h-4"/></svg><span>全屏</span></button>
+      </div>
+    </div>
+    <div class="reading-layout">
+      <section class="viewer-panel" aria-label="论文正文"><div id="viewer"></div></section>
+      <aside id="reader-notebook" class="notebook">
+        <div class="notebook-tabs tabs" role="group" aria-label="阅读侧栏"><button id="tab-notes" aria-pressed="true">阅读笔记 <span id="note-count"></span></button><button id="tab-chat" aria-pressed="false">问 AI</button></div>
+        <section id="notes-pane">
+          <div class="note-actions"><button id="new-note" class="primary small">写笔记</button><button id="new-bookmark" class="secondary small">加书签</button><button id="note-groups" class="quiet small">管理分类</button></div>
+          <div class="asset-filters">
+            <label class="sr" for="asset-filter">筛选阅读笔记</label><select id="asset-filter"><option value="all">全部记录</option><optgroup id="asset-group-filter" label="批注分类"></optgroup><optgroup label="记录类型"><option value="sticky">便利贴</option><option value="textbox">文本框</option><option value="ink">自由画线</option><option value="note">独立笔记</option><option value="bookmark">书签</option><option value="qa">收藏问答</option></optgroup><optgroup id="asset-style-filter" label="标记样式"></optgroup></select>
+            <select id="asset-tag-filter" aria-label="按标签筛选" hidden><option value="">全部标签</option></select>
+          </div>
+          <div id="asset-list" class="card-list"></div>
+        </section>
+        <section id="chat-pane" hidden>
+          <div class="ask-modes" role="group" aria-label="问答方式">
+            <button id="mode-agent" type="button" aria-pressed="true" aria-controls="agent-form">DSH 智能体</button>
+            <button id="mode-quick" type="button" aria-pressed="false" aria-controls="quick-chat">快速问答</button>
+          </div>
+          <form id="agent-form">
+            <div class="agent-location"><strong id="agent-file"></strong><span id="agent-page"></span></div>
+            <label class="field-label" for="agent-question">你的问题</label>
+            <textarea id="agent-question" maxlength="3200" rows="3" placeholder="例如：这个公式用到的假设，前文在哪里定义？" required></textarea>
+            <label class="field-label" for="agent-anchor">页内位置（选填）</label>
+            <input id="agent-anchor" maxlength="180" placeholder="例如：公式 (3)、图 2 右侧">
+            <p class="meta agent-help">智能体会在 DSH 对话中按需查阅这篇论文并回答。</p>
+            <button id="ask-agent" class="primary wide" type="submit">发送给 DSH 智能体</button>
+            <p class="feedback" id="agent-status" role="status"></p>
+          </form>
+          <div id="quick-chat" hidden>
+          <div class="chat-head"><label class="sr" for="threads">本篇会话</label><select id="threads"></select><button id="new-thread" class="quiet small">新会话</button></div>
+          <div id="turns" class="turns" aria-live="polite"></div>
+          <form id="ask-form">
+            <div id="selection-box" hidden><div class="line-head"><strong>已选原文</strong><button id="clear-selection" type="button" class="quiet small">移除</button></div><blockquote id="selection-text"></blockquote></div>
+            <section id="captures-box" aria-label="本次提问的截图" hidden>
+              <div class="line-head"><strong>已附截图 <span id="capture-count"></span></strong><button id="choose-image-model" type="button" class="quiet small">图片模型</button></div>
+              <div id="capture-list" class="capture-list"></div>
+              <p id="capture-model" class="meta"></p>
+            </section>
+            <label class="field-label" for="ask-text">向阅读助手提问</label><textarea id="ask-text" maxlength="3200" rows="3" placeholder="例如：这一页的结论依赖哪些假设？"></textarea>
+            <div id="prompts" class="quick-prompts" role="group" aria-label="常用提问"></div>
+            <details class="context"><summary>本次发送内容</summary><div id="context-options"></div><label class="field-label" for="persona">回答偏好</label><input id="persona" maxlength="400" placeholder="例如：像数学助教一样解释"><div class="row"><button type="button" id="preview" class="secondary small">预览内容</button><button type="button" id="save-prefs" class="quiet small">设为默认</button></div></details>
+            <button id="send-question" class="primary wide">发送问题</button><p class="feedback" id="ask-status" role="status"></p>
+          </form>
+          </div>
+        </section>
+      </aside>
+    </div>
+  </main>
+  <input type="file" id="import-file" accept=".pdf,.md,.markdown,.txt" hidden>
+  <input type="file" id="restore-file" accept=".json,application/json" hidden>
+  <dialog id="sheet-modal"><div class="dialog-head"><h2 id="dialog-title"></h2><button class="quiet" id="close-dialog" aria-label="关闭">关闭</button></div><div id="dialog-content"></div></dialog>
+  <div id="toast" class="toast" role="status" hidden></div>
+  <script src="./bridge.js" defer></script>
+  <script src="./vendor/notes/markdown-it.js" defer></script>
+  <script src="./vendor/notes/katex.js" defer></script>
+  <script src="./vendor/notes/texmath.js" defer></script>
+  <script src="./prose.js" defer></script>
+  <script src="./pdf-figures.js" defer></script>
+  <script src="./page-text.cjs" defer></script>
+  <script src="./asset-tags.cjs" defer></script>
+  <script src="./color-palette.js" defer></script>
+  <script src="./mark-geometry.cjs" defer></script>
+  <script src="./markdown-figures.js" defer></script>
+  <script src="./figure-viewer.js" defer></script>
+  <script src="./capture.js" defer></script>
+  <script src="./position-notes.js" defer></script>
+  <script src="./ink-notes.js" defer></script>
+  <script src="./reader.js" defer></script>
+  <script src="./app.js" defer></script>
+</body>
+</html>

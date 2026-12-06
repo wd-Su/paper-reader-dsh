@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "Selection wordbook",
+    "description": "Select text anywhere in the Harness UI to translate it with DeepSeek in the top-right corner, and save each entry to a JSONL wordbook for later export.",
+    "detail": "docs/DETAIL.md"
+  }
+}

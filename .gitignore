@@ -1,0 +1,21 @@
+# Local installations, caches and build output
+node_modules/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+coverage/
+output/
+.draft/
+*.tgz
+*.log
+.DS_Store
+Thumbs.db
+
+# Library, wordbook and local Harness configuration
+.dsh/
+entries/
+*.sqlite3
+*.sqlite3-*
+.env
+.env.*
+!.env.example

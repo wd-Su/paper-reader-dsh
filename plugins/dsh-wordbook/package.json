@@ -1,0 +1,31 @@
+{
+  "name": "@local/dsh-wordbook",
+  "version": "0.2.3",
+  "private": true,
+  "type": "module",
+  "description": "在 DSH 中按上下文翻译选文，把译文和来源保存到本地 JSONL 词库。",
+  "scripts": {
+    "test": "node --test"
+  },
+  "exports": {
+    ".": "./index.js",
+    "./client": "./client.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg"
+  },
+  "files": [
+    "index.js",
+    "client.js",
+    "cordis.patch.yml",
+    "locale/*.json",
+    "docs",
+    "icon.svg"
+  ],
+  "dsh": {
+    "bundle": { "patch": "./cordis.patch.yml" },
+    "client": {
+      "platform": "web",
+      "immediately": true
+    }
+  }
+}

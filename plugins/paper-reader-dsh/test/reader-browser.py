@@ -1,0 +1,299 @@
+"""Browser regression for native PDF layout, selection anchors, navigation and reflow.
+
+Run with python test/reader-browser.py after installing Playwright, PyMuPDF, Pillow and
+Chromium (or set PAPER_READER_BROWSER to a Chromium executable).
+"""
+import base64
+import html
+import io
+import os
+from pathlib import Path
+
+import pymupdf
+from PIL import Image
+from playwright.sync_api import sync_playwright
+
+
+ROOT = Path(__file__).resolve().parents[1]
+PDFJS = ROOT / "node_modules" / "pdfjs-dist"
+
+
+def pdf_fixture():
+    document = pymupdf.open()
+    for title, body in [
+        ("Reading with evidence", "Notes survive across reading sessions."),
+        ("Method", "A retained observation is evidence."),
+    ]:
+        page = document.new_page(width=430, height=560)
+        page.insert_text((36, 70), title, fontsize=24)
+        page.insert_text((36, 112), body, fontsize=13)
+        page.insert_text((36, 138), "论文原文与证据", fontname="china-s", fontsize=13)
+        if title == "Reading with evidence":
+            page.insert_text((36, 168), "multi", fontsize=13)
+            next_x = 36 + pymupdf.get_text_length("multi", fontsize=13)
+            page.insert_text((next_x, 168), "span", fontname="hebo", fontsize=13)
+            page.insert_text((255, 168), "COLUMN", fontsize=13)
+            page.insert_text((36, 189), "nextline", fontsize=13)
+    scan = document.new_page(width=430, height=560)
+    scan.draw_rect(pymupdf.Rect(25, 25, 240, 60), fill=(.77, .77, .85))
+    photo = io.BytesIO()
+    Image.new("RGB", (40, 30), (35, 101, 196)).save(photo, format="JPEG2000")
+    scan.insert_image(pymupdf.Rect(50, 100, 250, 250), stream=photo.getvalue())
+    document.set_toc([[1, "Introduction", 1], [1, "Method", 2], [1, "Scanned figure", 3]])
+    raw = document.tobytes()
+    document.close()
+    return base64.b64encode(raw).decode()
+
+
+def get_asset(name):
+    path = PDFJS / ("build" if "/" not in name else "") / name
+    return base64.b64encode(path.read_bytes()).decode()
+
+def check_wheel(page, frame):
+    stage = frame.locator(".pr-stage")
+    sheet = frame.locator(".pr-sheet")
+    fit = frame.locator('[data-r="fit"]')
+    stage.evaluate("el=>{el.scrollTop=el.scrollHeight/4}")
+    bounds = stage.bounding_box()
+    x, y = bounds["x"] + bounds["width"] * .62, bounds["y"] + bounds["height"] * .43
+    def position():
+        box = sheet.bounding_box()
+        return (x - box["x"]) / box["width"], (y - box["y"]) / box["height"]
+
+    session = page.context.new_cdp_session(page)
+    def wheel(dy, modifiers=2):
+        session.send("Input.dispatchMouseEvent", {
+            "type":"mouseWheel", "x":x, "y":y, "deltaX":0, "deltaY":dy, "modifiers":modifiers,
+        })
+    def settled(percent):
+        frame.wait_for_function("""percent => {
+          const sheet=document.querySelector('.pr-sheet');
+          return document.querySelector('[data-r="fit"] span').textContent === percent &&
+            !sheet.style.zoom && sheet.querySelector('.pr-pdf-text span');
+        }""",arg=percent)
+
+    before = position()
+    width = frame.locator(".pr-canvas").evaluate("el=>el.width")
+    wheel(-100)
+    wheel(-100)
+    settled("132%")
+    assert frame.locator(".pr-canvas").evaluate("el=>el.width") > width * 1.30
+    assert max(abs(a-b) for a,b in zip(before,position())) < .003
+    assert stage.evaluate("el=>el.scrollLeft") > 0
+    top = stage.evaluate("el=>el.scrollTop")
+    wheel(120, modifiers=0)
+    frame.wait_for_function("top=>document.querySelector('.pr-stage').scrollTop>top",arg=top)
+    assert fit.inner_text() == "132%"
+    wheel(-5000)
+    settled("300%")
+    wheel(5000)
+    settled("50%")
+    fit.click()
+    settled("100%")
+    stage.evaluate("el=>el.scrollTo(0,0)")
+    session.detach()
+
+
+def check(browser):
+    p = browser.new_page(viewport={"width": 880, "height": 730})
+    requested = []
+    def asset(name):
+        requested.append(name)
+        return get_asset(name)
+    p.expose_function("asset", asset)
+    inner = """<html><head><meta charset="utf-8"><style>
+    body { margin:0 } #viewer { height:100vh } CSS</style></head>
+    <body><main id="viewer"></main>VENDOR<script>JS</script>
+    <script>window.translations=[];window.v=createPaperReader(document.querySelector('main'),{
+    loadPdfAsset:window.asset,onAnnotate:(x,kind)=>{window.saved=x;window.annotationKind=kind;},onAsk:x=>window.asked=x,
+    onTranslate:x=>window.translations.push(x),
+    onBookmark:x=>window.bookmark=x,onMarkClick:id=>window.picked=id});</script></body></html>"""
+    inner = inner.replace("JS", (ROOT / "ui/reader.js").read_text("utf-8"))
+    scripts = ["vendor/notes/markdown-it.js", "vendor/notes/katex.js",
+               "vendor/notes/texmath.js", "prose.js", "pdf-figures.js", "page-text.cjs","asset-tags.cjs","mark-geometry.cjs","markdown-figures.js", "figure-viewer.js"]
+    inner = inner.replace("VENDOR", "".join("<script>" + (ROOT / "ui" / name)
+                        .read_text("utf-8").replace("</script", "<\\/script") + "</script>" for name in scripts))
+    inner = inner.replace("CSS", (ROOT / "ui/reader.css").read_text("utf-8"), 1)
+    p.set_content('<iframe style="border:0;width:100%;height:100%" sandbox="allow-scripts" srcdoc="' +
+                  html.escape(inner, quote=True) + '"></iframe>')
+    frame = p.frames[-1]
+    data = pdf_fixture()
+    frame.evaluate("data=>v.open({kind:'pdf',data})", data)
+    assert frame.evaluate("v.pageCount") == 3
+    assert "evidence" in frame.evaluate("v.context().text")
+    assert "论文原文与证据" in frame.evaluate("v.context().text")
+    assert "observation" in frame.evaluate("v.pageText(2)")
+    check_wheel(p,frame)
+    frame.evaluate("""() => {
+      const word = text => [...document.querySelectorAll('.pr-pdf-text span')].find(s=>s.textContent===text).firstChild;
+      getSelection().setBaseAndExtent(word('multi'),0,word('nextline'),8);
+    }""")
+    frame.locator('[data-r="evidence"]').click()
+    saved_rects = frame.evaluate("saved.anchor.rects")
+    assert len(saved_rects) == 3, saved_rects
+    left, right, next_line = saved_rects
+    assert left["x"] + left["width"] < right["x"] and abs(left["y"] - right["y"]) < .004
+    assert next_line["y"] > left["y"] + left["height"] and abs(left["x"] - next_line["x"]) < .004
+    # Older backups may include each span, slightly offset duplicates, and the
+    # containing paragraph's whole bounding rectangle across both columns.
+    frame.evaluate("""() => {
+      const [left,right,next] = saved.anchor.rects;
+      const bounds = {x:left.x-.001,y:Math.min(left.y,right.y)-.001,
+        width:right.x+right.width-left.x+.002,height:next.y+next.height-left.y+.002};
+      const half={...left,width:left.width/2};
+      v.setMarks([{id:'old-pdf',type:'annotation',style:'underline',page:1,
+        anchor:{rects:[bounds,half,{...half,x:half.x+half.width},right,next,{...next,y:next.y+.0001}]}}]);
+    }""")
+    assert frame.locator('[data-mark="old-pdf"]').count() == 3
+    frame.evaluate("v.setMarks([])")
+    assert frame.locator(".pr-canvas").evaluate("(c)=>c.getContext('2d').getImageData(0,0,c.width,c.height).data.some((x,i)=>i%4!==3 && x<100)")
+    assert frame.locator(".pr-canvas").evaluate("c=>[...c.getContext('2d').getImageData(0,0,1,1).data]") == [240, 241, 245, 255]
+    translate = frame.get_by_role("button", name="翻译", exact=True)
+    assert not translate.is_visible()
+    frame.evaluate("""() => {
+      const runs=[...document.querySelectorAll('.pr-pdf-text span')];
+      const title=runs.find(s=>s.textContent.startsWith('Reading')).firstChild;
+      const body=runs.find(s=>s.textContent.startsWith('Notes')).firstChild;
+      getSelection().setBaseAndExtent(title,title.data.indexOf('evidence'),body,5);
+    }""")
+    translate.wait_for()
+    assert frame.evaluate("translations.length") == 0
+    original_selection = frame.evaluate("getSelection().toString()")
+    translate.click()
+    passage = frame.evaluate("translations[0]")
+    assert passage["text"] == "evidence\nNotes", passage
+    assert "Reading with evidence\nNotes survive" in passage["context"] and passage["page"] == 1
+    assert frame.evaluate("getSelection().toString()") == original_selection
+    frame.get_by_role("button",name="翻译批注",exact=True).click()
+    translation = frame.evaluate("saved")
+    assert translation["quote"] == original_selection.strip() and translation["anchor"]["rects"]
+    assert translation["tags"] == ["翻译"] and translation["style"] == "wavy" and "group" not in translation
+    assert frame.evaluate("annotationKind") == "translation" and frame.evaluate("translations.length") == 1
+    frame.evaluate("""() => {
+      const span=[...document.querySelectorAll('.pr-pdf-text span')].find(s=>s.textContent.includes('Reading'));
+      const range=document.createRange();range.selectNodeContents(span);
+      const s=window.getSelection();s.removeAllRanges();s.addRange(range);
+    }""")
+    picker = frame.get_by_role("combobox", name="标记样式")
+    assert picker.input_value() == "highlight"
+    frame.evaluate("v.setDefaultMarkStyle('underline')")
+    assert picker.input_value() == "underline"
+    picker.select_option("wavy")
+    frame.locator('[data-r="question"]').click()
+    saved = frame.evaluate("saved")
+    assert saved["page"] == 1 and saved["quote"] == "Reading with evidence"
+    assert saved["rects"][0]["width"] > .1 and saved["group"] == "question" and saved["style"] == "wavy"
+    frame.evaluate("v.setMarks([{...saved,id:'q1',type:'annotation'}])")
+    wave = frame.locator(".pr-question.pr-wavy").first
+    assert wave.evaluate("x=>getComputedStyle(x,'::after').maskImage") != "none"
+    # Check that the isolated iframe actually paints a repeating wave.
+    painted = Image.open(io.BytesIO(wave.screenshot())).convert("RGB")
+    wave.evaluate("el=>el.style.opacity='0'")
+    clear = Image.open(io.BytesIO(wave.screenshot())).convert("RGB")
+    wave.evaluate("el=>el.style.opacity=''")
+    wave_rows = set()
+    for x in range(3, painted.width-3):
+        changed = [y for y in range(max(0, painted.height-5), painted.height)
+                   if painted.getpixel((x,y)) != clear.getpixel((x,y))]
+        if changed:
+            wave_rows.add(tuple(changed))
+    assert len(wave_rows) >= 3, wave_rows
+    for style, probe in [
+        ("highlight", "x=>getComputedStyle(x).backgroundColor!=='rgba(0, 0, 0, 0)'"),
+        ("underline", "x=>getComputedStyle(x).borderBottomStyle==='solid'"),
+        ("strikeout", "x=>getComputedStyle(x,'::after').borderTopStyle==='solid'"),
+    ]:
+        frame.evaluate("style=>v.setMarks([{...saved,style,id:'q1',type:'annotation'}])", style)
+        assert frame.locator(".pr-question.pr-"+style).first.evaluate(probe)
+    for style, pseudo, property_name in [
+        ("highlight", None, "backgroundColor"), ("underline", None, "borderBottomColor"),
+        ("wavy", "::after", "backgroundColor"), ("strikeout", "::after", "borderTopColor"),
+    ]:
+        frame.evaluate("style=>v.setMarks([{...saved,style,color:'#e73a19',id:'q1',type:'annotation'}])", style)
+        ink = frame.locator(".pr-question.pr-"+style).first
+        expected = "rgba(231, 58, 25, 0.22)" if style == "highlight" else "rgb(231, 58, 25)"
+        assert ink.evaluate("(el,[pseudo,key])=>getComputedStyle(el,pseudo)[key]",[pseudo,property_name]) == expected
+    frame.evaluate("v.setMarks([{...saved,style:undefined,id:'q1',type:'annotation'}])")
+    mark = frame.locator(".pr-question.pr-legacy").first
+    assert mark.evaluate("x=>getComputedStyle(x).borderBottomStyle") == "none"
+    b = mark.bounding_box()
+    p.mouse.click(b["x"] + b["width"]/2, b["y"] + b["height"]/2)
+    assert frame.evaluate("window.picked") == "q1"
+    frame.locator('[data-r="more"]').click()
+    frame.wait_for_selector(".pr-question")
+    assert frame.evaluate("v.focusMark('q1')")
+    frame.locator('[data-r="bookmark"]').click()
+    assert frame.evaluate("bookmark.page") == 1
+    frame.locator('[data-r="outline"]').click()
+    frame.get_by_role("button", name="Scanned figure").click()
+    frame.get_by_text("此页没有可选文字", exact=False).wait_for()
+    frame.wait_for_function("""() => {const c=document.querySelector('.pr-canvas');
+      const rgba=c.getContext('2d').getImageData(c.width*.3,c.height*.3,1,1).data;
+      return rgba[0]===35 && rgba[1]===101 && rgba[2]===196;}""")
+    assert "wasm/openjpeg.wasm" in requested
+    assert any(name.startswith("cmaps/") for name in requested)
+    frame.locator('[data-r="search"]').click()
+    frame.locator('[data-r="query"]').fill("observation")
+    frame.locator('[data-r="query"]').press("Enter")
+    frame.wait_for_selector(".pr-hit")
+    assert frame.evaluate("v.context().page") == 2
+    frame.evaluate("x=>v.open({kind:'pdf',data:x,marks:[{...saved,id:'q1'}]})", data)
+    assert frame.evaluate("v.focusMark('q1')")
+    frame.evaluate("v.open({kind:'markdown',data:'# 论文题目\\n\\n正文证据和疑问。\\n\\n## 实验\\n方法细节 $x^2$。'})")
+    assert frame.locator(".pr-prose h1").inner_text() == "论文题目"
+    assert frame.locator(".pr-prose math").count() == 1
+    frame.evaluate("""() => {
+      const n=document.querySelector('.pr-prose p').firstChild;
+      const r=document.createRange();r.setStart(n,2);r.setEnd(n,4);
+      const s=window.getSelection();s.removeAllRanges();s.addRange(r);
+    }""")
+    frame.locator('[data-r="evidence"]').click()
+    frame.evaluate("v.setMarks([{...saved,id:'e1',type:'annotation'}])")
+    assert frame.locator(".pr-evidence").count()
+    p.set_viewport_size({"width": 350,"height": 670})
+    frame.wait_for_timeout(220)
+    assert frame.evaluate("v.focusMark('e1')")
+    assert frame.locator(".pr-stage").evaluate("x=>x.scrollWidth<=x.clientWidth+1")
+    md = "Different meaning of the **bank**.\n\n" + ("Earlier material. " * 56) + "\n\nThe river **bank** floods in spring."
+    frame.evaluate("data=>v.open({kind:'markdown',data})", md)
+    frame.evaluate("""() => {
+      const text=document.querySelectorAll('.pr-prose strong')[1].firstChild;
+      getSelection().setBaseAndExtent(text,0,text,4);
+    }""")
+    translate.click()
+    repeated = frame.evaluate("translations[1]")
+    assert repeated["text"] == "bank" and len(repeated["context"]) <= 600
+    assert "The river bank floods" in repeated["context"] and "Different meaning" not in repeated["context"]
+    frame.locator('[data-r="evidence"]').click()
+    assert frame.evaluate("saved.quote") == "bank"
+    assert not translate.is_visible() and frame.evaluate("translations.length") == 2
+    frame.evaluate("v.open({kind:'markdown',data:'Mixed **inline** words.\\n\\nNext line.'})")
+    ancestor_width = frame.evaluate("""() => {
+      const r=document.createRange();r.selectNodeContents(document.querySelector('.pr-prose'));
+      getSelection().removeAllRanges();getSelection().addRange(r);
+      const sheet=document.querySelector('.pr-sheet').getBoundingClientRect();
+      window.oldRangeRects=[...r.getClientRects()].filter(b=>b.width&&b.height).map(b=>({
+        x:(b.left-sheet.left)/sheet.width,y:(b.top-sheet.top)/sheet.height,width:b.width/sheet.width,height:b.height/sheet.height
+      }));
+      return Math.max(...oldRangeRects.map(b=>b.width));
+    }""")
+    frame.locator('[data-r="evidence"]').click()
+    lines = frame.evaluate("saved.anchor.rects")
+    assert len(lines) == 2 and max(line["width"] for line in lines) < ancestor_width * .75, lines
+    frame.evaluate("v.setMarks([{id:'old-mark',type:'annotation',style:'underline',page:1,anchor:{rects:oldRangeRects}}])")
+    old_marks = frame.locator('[data-mark="old-mark"]')
+    assert old_marks.count() == 2
+    assert old_marks.evaluate_all("(nodes,limit)=>nodes.every(el=>parseFloat(el.style.width)<limit)",ancestor_width*75)
+    p.close()
+
+
+if __name__ == "__main__":
+    with sync_playwright() as playwright:
+        executable = os.getenv("PAPER_READER_BROWSER")
+        if not executable and os.getenv("LOCALAPPDATA"):
+            cache = Path(os.environ["LOCALAPPDATA"], "ms-playwright")
+            headless = sorted(cache.glob("chromium_headless_shell-*/**/chrome-headless-shell.exe"))
+            executable = str(headless[-1]) if headless else None
+        with playwright.chromium.launch(executable_path=executable) as browser:
+            check(browser)
+    print("Paper reader browser regression passed.")

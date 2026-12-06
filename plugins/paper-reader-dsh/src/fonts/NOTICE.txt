@@ -1,0 +1,9 @@
+Noto Sans SC Regular
+Copyright 2014–2021 Adobe (http://www.adobe.com/), with Reserved Font Name 'Source'.
+Distributed under the SIL Open Font License, Version 1.1. See OFL.txt.
+
+This copy is a gzip-compressed static weight-400 TrueType font generated with fontTools from Noto Sans SC
+version 2.04. Glyph data in the glyf table is padded to four-byte boundaries so
+that fontkit's short loca format represents every offset exactly when embedding
+small subsets. The plugin embeds only the glyphs used in each exported PDF.
+Upstream: https://github.com/notofonts/noto-cjk

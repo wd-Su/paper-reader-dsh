@@ -1,0 +1,11 @@
+{
+  "name": "dsh-plugin-design",
+  "private": true,
+  "description": "DeepSeek Harness 论文阅读与划词翻译插件",
+  "scripts": {
+    "test": "npm --prefix plugins/paper-reader-dsh test && npm --prefix plugins/dsh-wordbook test"
+  },
+  "engines": {
+    "node": ">=22.13"
+  }
+}
