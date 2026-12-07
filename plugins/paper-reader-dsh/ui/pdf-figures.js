@@ -36,12 +36,24 @@
   }
   const isScan = box => box.width>.84 && box.height>.84 && size(box)>.80;
   function pageGraphics(ops,viewport,op) {
-    const pictures=[],paths=[],small=new Map(), stack=[];
+    const pictures=[],paths=[],hiddenOrigins=[],small=new Map(),stack=[];
+    const identity=[1,0,0,1,0,0];
     let transform=viewport.transform, clip=unit, annotation=false;
-    const save=()=>stack.push({transform,clip});
+    let text={matrix:identity,x:0,y:0,leading:0,mode:0};
+    const save=()=>stack.push({transform,clip,text:{...text}});
     function restore() {
       const previous=stack.pop();
-      if (previous) {transform=previous.transform;clip=previous.clip;}
+      if (previous) ({transform,clip,text}=previous);
+    }
+    function recordHiddenLine() {
+      if (text.mode!==3) return;
+      // The baseline start locates this invisible OCR line in the text layer.
+      // Reuse its measured text bounds below instead of estimating glyph widths.
+      const m=matrix(transform,text.matrix);
+      const x=(m[0]*text.x+m[2]*text.y+m[4])/viewport.width;
+      const y=(m[1]*text.x+m[3]*text.y+m[5])/viewport.height;
+      const previous=hiddenOrigins.at(-1);
+      if (x!==previous?.x || y!==previous?.y) hiddenOrigins.push({x,y});
     }
     function picture(t=transform) {
       if (!clip) return;
@@ -67,6 +79,15 @@
       if (fn===op.endAnnotation) {annotation=false;continue;}
       if (annotation) continue;
       switch(fn) {
+        case op.beginText: text.matrix=identity;text.x=text.y=0;break;
+        case op.setTextMatrix: text.matrix=args[0];text.x=text.y=0;break;
+        case op.setTextRenderingMode: text.mode=args[0];break;
+        case op.setLeading: text.leading=-args[0];break;
+        case op.setLeadingMoveText: text.leading=args[1]; // also moves the line
+        case op.moveText: text.x+=args[0];text.y+=args[1];break;
+        case op.nextLine: text.y+=text.leading;break;
+        case op.nextLineShowText: case op.nextLineSetSpacingShowText: text.y+=text.leading; // also shows glyphs
+        case op.showText: case op.showSpacedText: recordHiddenLine();break;
         case op.save: case op.beginGroup: save();break;
         case op.restore: case op.paintFormXObjectEnd: case op.endGroup: restore();break;
         case op.transform: transform=matrix(transform,args);break;
@@ -92,7 +113,7 @@
         }
       }
     }
-    return {pictures,paths:paths.concat([...small.values()])};
+    return {pictures,paths:paths.concat([...small.values()]),hiddenOrigins};
   }
   function textLines(content,viewport) {
     const lines=[];
@@ -265,32 +286,37 @@
   }
   function identify(page,ops,text,lib) {
     const viewport=page.getViewport({scale:1});
-    const {pictures,paths}=pageGraphics(ops,viewport,lib.OPS);
+    const {pictures,paths,hiddenOrigins}=pageGraphics(ops,viewport,lib.OPS);
     const lines=textLines(text,viewport);
+    const ocrLines=hiddenOrigins.length && pictures.some(p=>!isScan(p)) ? lines.filter(({box})=>
+      hiddenOrigins.some(p=>p.x>=box.x-.001 && p.x<=right(box)+.001 && p.y>=box.y-.001 && p.y<=bottom(box)+.001)) : [];
+    // An inset scan or a raster tile can back just part of an OCR line.
+    const backsOcrText=box=>ocrLines.some(({box:line})=>
+      overlapY(line,box)>.5*line.height && overlapX(line,box)>.25*Math.min(line.width,box.width));
     const caps=figureCaptions(lines);
     const tables=lines.filter(l=>tableCaption(l.text));
     // A vertical imprint in the printer's margin (e.g. a repository watermark)
     // should not extend a chart sideways just because it occupies the same rows.
     const groups=spatialGroups(paths).filter(({box:b})=>!(b.width<.065 && b.height>.20 && (right(b)<.09 || b.x>.91)));
-    const graphics=[...pictures.filter(p=>!isScan(p)).map(box=>({box,picture:true})),...groups];
+    const graphics=[...pictures.filter(p=>!isScan(p)).map(box=>({box,picture:true,backsText:backsOcrText(box)})),...groups];
     const columns=lines.filter(l=>l.box.x<.17 && right(l.box)<.53 && l.box.width>.22).length>=2 &&
       lines.filter(l=>l.box.x>=.48 && l.box.width>.21).length>=2 ||
       caps.some(c=>caps.some(o=>o!==c && Math.abs(o.box.y-c.box.y)<.065 && Math.abs(o.box.x-c.box.x)>.32));
     const result=[],used=new Set();
-    function add(box,caption,kind) {
+    function add(box,caption,kind,galleryOnly=false) {
       if (!box || result.some(r=>overlapX(r.box,box)*overlapY(r.box,box)>.92*Math.max(size(box),size(r.box)))) return;
-      result.push({page:page.pageNumber,box,caption,kind});
+      result.push({page:page.pageNumber,box,caption,kind,galleryOnly});
     }
     for(const cap of caps) {
       const match=associateCaption(cap,columns,caps,graphics,lines);
       if (!match) continue;
       match.components.forEach(c=>used.add(c));
-      add(match.box,captionTitle(cap.text),match.components.some(c=>c.picture)?'image':'chart');
+      add(match.box,captionTitle(cap.text),match.components.some(c=>c.picture)?'image':'chart',match.components.some(c=>c.backsText));
     }
-    for(const p of pictures.filter(isScan)) add(p,'整页图像','scan');
+    for(const p of pictures.filter(isScan)) add(p,'整页图像','scan',lines.length>0);
     for(const g of graphics) {
       if (used.has(g)) continue;
-      if (g.picture) {add(g.box,'页内插图','image');continue;}
+      if (g.picture) {add(g.box,'页内插图','image',g.backsText);continue;}
       if (g.count<4 || g.box.width<.12 || g.box.height<.07 || size(g.box)<.015) continue;
       if (tables.some(t=>overlapX(g.box,t.box)>.35*t.box.width &&
         Math.min(Math.abs(g.box.y-bottom(t.box)),Math.abs(bottom(g.box)-t.box.y))<.045)) continue;

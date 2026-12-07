@@ -17,8 +17,9 @@
     return '<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="'+paths[name]+'"/></svg>';
   }
   function create({sheet,stage,buttons,bar,notice,onStart,onPlace,onOpen,onMove,onError,signal,
-    pageNumber=()=>1,getTextboxDefaults,onSaveTextbox,getGroupColor}) {
+    pageNumber=()=>1,getTextboxDefaults,createTextboxTagEditor,onSaveTextbox,getGroupColor}) {
     let layer, drawn, target, kind, cursor, cross, shownEditor;
+    let groups=window.paperAssetTags.builtinGroups;
     const editors=new Map();
     const saving=new Set();
     function point(x,y) {
@@ -132,17 +133,20 @@
       area.value=asset.text || '';setPosition(area,asset.placement);
       const form=document.createElement('form');
       form.className='pr-textbox-controls';form.setAttribute('aria-label','编辑页内文本框');
-      form.innerHTML='<label>字号（pt）<input name="size" type="number" required></label>'+
+      form.innerHTML='<div class="pr-textbox-metadata"><label>分类<select name="group"></select></label></div>'+
+        '<label>字号（pt）<input name="size" type="number" required></label>'+
         '<label class="custom-color">自定义<input name="color" type="color" aria-label="自定义颜色"></label><button type="button" name="auto">跟随分类</button>'+
         '<label><input name="remember" type="checkbox">设为默认设置</label>'+
         '<button type="submit" title="保存（Ctrl+Enter）">保存</button><button type="button" name="cancel" title="取消（Esc）">取消</button>';
-      const {size,color,auto,remember,cancel:cancelButton}=form.elements;
+      const {group,size,color,auto,remember,cancel:cancelButton}=form.elements;
+      const tagInput=createTextboxTagEditor?.(asset);
+      if (tagInput) form.firstElementChild.append(tagInput.field);
       const palette=window.paperPalette.attach(color);
       size.min=min;size.max=max;size.step=step;size.value=asset.fontSize ?? defaultSize;
       let customColor=asset.color || null, busy=false;
       function preview() {
         if (size.validity.valid) area.style.setProperty('--pr-note-size',size.value);
-        const effective=customColor || noteColor({...asset,color:null});
+        const effective=customColor || getGroupColor(group.value);
         area.style.setProperty('--pr-note-color',effective);
         color.value=effective;auto.setAttribute('aria-pressed',String(!customColor));
         palette.select(customColor);
@@ -150,7 +154,13 @@
       size.oninput=preview;
       color.oninput=()=>{customColor=color.value;preview();};
       auto.onclick=()=>{customColor=null;preview();};
-      preview();
+      group.onchange=preview;
+      function refreshGroups() {
+        const selected=group.value || asset.group || 'idea';
+        group.replaceChildren(...groups.map(({id,label})=>new Option(label,id)));
+        group.value=selected;preview();
+      }
+      refreshGroups();
       function finish(id) {
         editors.delete(page);
         const original=savedBox(asset.id);
@@ -166,8 +176,11 @@
         if (busy) return;
         area.setCustomValidity(area.value.trim()?'':'请先写下要保存的内容。');
         if (!area.reportValidity()) return;
+        const tags=tagInput?tagInput.read():asset.tags || [];
+        if (!tags) return;
         busy=true;area.readOnly=true;
-        const changes={id:asset.id,page,placement:asset.placement,text:area.value.trim(),fontSize:size.valueAsNumber,color:customColor};
+        const changes={id:asset.id,page,placement:asset.placement,text:area.value.trim(),fontSize:size.valueAsNumber,
+          color:customColor,group:group.value,tags};
         for (const control of form.elements) control.disabled=true;
         try {
           const saved=await onSaveTextbox(changes,remember.checked);
@@ -187,11 +200,11 @@
       form.onkeydown=shortcut;
       area.onkeydown=e=>{
         e.stopPropagation();shortcut(e);
-        if (e.key==='Tab' && !e.shiftKey) {e.preventDefault();size.focus();}
+        if (e.key==='Tab' && !e.shiftKey) {e.preventDefault();group.focus();}
       };
       area.oninput=()=>area.setCustomValidity('');
       area.onclick=area.onpointerdown=area.oncontextmenu=e=>e.stopPropagation();
-      editors.set(page,{id:asset.id,area,form});
+      editors.set(page,{id:asset.id,area,form,refreshGroups});
       showEditor();area.focus({preventScroll:true});
     }
 
@@ -297,7 +310,11 @@
       cancel();
       if (shownEditor) {shownEditor.suspended=true;showEditor();}
     }
-    return {render,cancel,suspend,place,point};
+    function setGroups(list) {
+      groups=list;
+      for (const editor of editors.values()) editor.refreshGroups();
+    }
+    return {render,cancel,suspend,place,point,setGroups};
   }
   window.paperPositionNotes={create};
 })();

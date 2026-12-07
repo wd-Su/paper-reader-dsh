@@ -251,6 +251,7 @@
         b.querySelector('span').textContent=name;b.title=title;b.setAttribute('aria-label',title);
       }
       ui.moreGroups.replaceChildren(new Option('其他分类',''),...list.filter(g=>!quickGroups.includes(g.id)).map(g=>new Option(g.label,g.id)));
+      positionNotes?.setGroups(list);
       if(marksByPage.has(page)) marksByPage.set(page,[...marksByPage.get(page)]);
       paint();
     }
@@ -478,6 +479,7 @@
     const positionNotes=callbacks.onPlaceNote && window.paperPositionNotes?.create({
       sheet:ui.sheet,stage:ui.stage,buttons:{sticky:ui.sticky,textbox:ui.textbox},bar:ui.placeBar,notice:ui.placeNotice,signal:signal.signal,
       pageNumber:()=>page,getTextboxDefaults:callbacks.getTextboxDefaults,onSaveTextbox:callbacks.onSaveTextbox,getGroupColor,
+      createTextboxTagEditor:callbacks.createTextboxTagEditor,
       onStart:()=>{inkNotes?.suspend();capture?.cancel();closePanels();closeContextMenu();clearSelection();},
       onPlace:(noteKind,placement)=>{clearSelection();return callbacks.onPlaceNote({page,noteKind,placement});},
       onMove:callbacks.onMoveNote,onOpen:id=>callbacks.onMarkClick?.(id),
@@ -514,7 +516,7 @@
       capture?.cancel(); return figureViewer.open(null,ui.figures);
     }));
     function hitFigure(event) {
-      if(!visibleFigures.length) return;
+      if(!visibleFigures.length || event.target.closest('.pr-pdf-text span,.pr-pdf-text br')) return;
       const r=ui.sheet.getBoundingClientRect();
       const x=(event.clientX-r.left)/r.width, y=(event.clientY-r.top)/r.height;
       return visibleFigures.find(f=>f.box && x>=f.box.x && x<=f.box.x+f.box.width && y>=f.box.y && y<=f.box.y+f.box.height);
@@ -922,7 +924,7 @@
       if(doc.kind==='pdf' && figureViewer) {
         // Page reading and selection can start while image hit targets are being identified.
         Promise.resolve(listFigures(page)).then(items=>{
-          if(ticket===renderVersion) visibleFigures=[...items].sort((a,b)=>a.box.width*a.box.height-b.box.width*b.box.height);
+          if(ticket===renderVersion) visibleFigures=items.filter(f=>!f.galleryOnly).sort((a,b)=>a.box.width*a.box.height-b.box.width*b.box.height);
         }).catch(()=>{});
       }
     }

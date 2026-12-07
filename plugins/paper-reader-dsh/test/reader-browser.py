@@ -39,6 +39,22 @@ def pdf_fixture():
     photo = io.BytesIO()
     Image.new("RGB", (40, 30), (35, 101, 196)).save(photo, format="JPEG2000")
     scan.insert_image(pymupdf.Rect(50, 100, 250, 250), stream=photo.getvalue())
+    # Render the printed text to pixels first, just as a scanner would, then
+    # add matching invisible selectable text. Exercise full-page and tiled OCR.
+    with pymupdf.open() as source:
+        print_page = source.new_page(width=430, height=560)
+        lines = [(80, "Searchable scan text"), (205, "Another line of searchable text")]
+        for y, text in lines:
+            print_page.insert_text((42, y), text, fontsize=14)
+        for tiles in [[print_page.rect], [(24, 20, 406, 160), (24, 160, 406, 540)]]:
+            scanned = document.new_page(width=430, height=560)
+            for tile in tiles:
+                pixels = print_page.get_pixmap(clip=tile)
+                scanned.insert_image(tile, stream=pixels.tobytes("png"))
+            for y, text in lines:
+                scanned.insert_text((42, y), text, fontsize=14, render_mode=3)
+            scanned.insert_image((260, 95, 360, 170), stream=photo.getvalue())
+            scanned.insert_text((274, 118), "Photo label", fontsize=10)
     document.set_toc([[1, "Introduction", 1], [1, "Method", 2], [1, "Scanned figure", 3]])
     raw = document.tobytes()
     document.close()
@@ -48,6 +64,61 @@ def pdf_fixture():
 def get_asset(name):
     path = PDFJS / ("build" if "/" not in name else "") / name
     return base64.b64encode(path.read_bytes()).decode()
+
+
+def check_ocr_selection(tab, frame):
+    sheet = frame.locator(".pr-sheet")
+    dialog = frame.locator(".pr-fig-dialog")
+    for n in (4, 5):
+        frame.evaluate("n=>v.goTo(n)", n)
+        frame.locator('[data-r="figures"]').click()
+        dialog.locator(f'button[data-fig^="pdf-{n}-"]').first.wait_for()
+        if n == 4:
+            dialog.get_by_title("整页图像", exact=True).click()
+            dialog.locator(".pr-fg-art .pr-fg-image").wait_for()
+        dialog.locator('[data-f="close"]').click()
+
+        def point(x, y):
+            box = sheet.bounding_box()
+            return box["x"] + x * box["width"] / 430, box["y"] + y * box["height"] / 560
+
+        # Both the OCR text and the gaps on its raster remain in reading mode.
+        for y in (110, 220):
+            tab.mouse.move(*point(90, y))
+            assert "pr-over-figure" not in sheet.get_attribute("class")
+            tab.mouse.click(*point(90, y))
+            assert not dialog.is_visible()
+        span = sheet.get_by_text("Searchable scan text", exact=True)
+        span.hover()
+        assert span.evaluate("el=>getComputedStyle(el).cursor") == "text"
+        span.dblclick(position={"x": 12, "y": 8})
+        assert not dialog.is_visible()
+        assert frame.evaluate("getSelection().toString().trim()") == "Searchable"
+        frame.locator('[data-r="evidence"]').click()
+        assert frame.evaluate("saved.quote") == "Searchable" and frame.evaluate("saved.page") == n
+        box = span.bounding_box()
+        middle = box["y"] + box["height"] / 2
+        tab.mouse.move(box["x"] + 1, middle)
+        tab.mouse.down()
+        tab.mouse.move(box["x"] + box["width"] - 1, middle, steps=10)
+        tab.mouse.up()
+        frame.get_by_role("button", name="翻译批注", exact=True).click()
+        quote = frame.evaluate("saved.quote")
+        assert "scan text" in quote, quote
+        assert frame.evaluate("saved.anchor.rects") and not dialog.is_visible()
+        # Visible words on a separate photograph are selectable. The rest of
+        # that photograph still opens directly, even on the page with OCR.
+        label = sheet.get_by_text("Photo label", exact=True)
+        label.dblclick(position={"x": 8, "y": 6})
+        assert frame.evaluate("getSelection().toString().trim()") == "Photo"
+        assert not dialog.is_visible()
+        frame.locator('[data-r="evidence"]').click()
+        tab.mouse.move(*point(310, 135))
+        assert "pr-over-figure" in sheet.get_attribute("class")
+        tab.mouse.click(*point(310, 135))
+        dialog.locator(".pr-fg-art .pr-fg-image").wait_for()
+        assert dialog.locator('[data-f="caption"]').inner_text() == "页内插图"
+        dialog.locator('[data-f="close"]').click()
 
 def check_wheel(page, frame):
     stage = frame.locator(".pr-stage")
@@ -119,7 +190,7 @@ def check(browser):
     frame = p.frames[-1]
     data = pdf_fixture()
     frame.evaluate("data=>v.open({kind:'pdf',data})", data)
-    assert frame.evaluate("v.pageCount") == 3
+    assert frame.evaluate("v.pageCount") == 5
     assert "evidence" in frame.evaluate("v.context().text")
     assert "论文原文与证据" in frame.evaluate("v.context().text")
     assert "observation" in frame.evaluate("v.pageText(2)")
@@ -239,6 +310,7 @@ def check(browser):
     assert frame.evaluate("v.context().page") == 2
     frame.evaluate("x=>v.open({kind:'pdf',data:x,marks:[{...saved,id:'q1'}]})", data)
     assert frame.evaluate("v.focusMark('q1')")
+    check_ocr_selection(p, frame)
     frame.evaluate("v.open({kind:'markdown',data:'# 论文题目\\n\\n正文证据和疑问。\\n\\n## 实验\\n方法细节 $x^2$。'})")
     assert frame.locator(".pr-prose h1").inner_text() == "论文题目"
     assert frame.locator(".pr-prose math").count() == 1

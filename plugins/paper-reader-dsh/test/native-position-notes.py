@@ -39,6 +39,8 @@ def exercise(page):
     controls=f.get_by_role("form",name="编辑页内文本框")
     size=controls.get_by_role("spinbutton",name="字号（pt）")
     color=controls.locator('input[type="color"]')
+    group=controls.get_by_role("combobox",name="分类",exact=True)
+    tags=controls.get_by_role("textbox",name="标签",exact=True)
     def save_box(text,keyboard=False):
         editor.fill(text)
         if keyboard: editor.press("Control+Enter")
@@ -50,6 +52,7 @@ def exercise(page):
     f.locator('[data-r="sticky"]').click()
     f.locator(".pr-placement-target").click(position={"x":70,"y":105})
     set_color(dlg.locator('input[type="color"]'),"#215bb4")
+    dlg.locator("#edit-tags").fill("实验")
     save(stickytext)
     expect(sticky).to_be_visible()
     assert sticky.inner_text()==""
@@ -65,6 +68,11 @@ def exercise(page):
     expect(editor).to_be_focused()
     expect(dlg).not_to_be_visible()
     expect(size).to_have_value("10")
+    expect(editor).to_have_css("background-color","rgba(0, 0, 0, 0)")
+    group.select_option("method")
+    expect(color).to_have_value("#406c88")
+    controls.get_by_role("button",name="添加标签 实验").click()
+    tags.fill("比较")
     size.fill("18.5")
     controls.get_by_role("button",name="蓝色",exact=True).click()
     expect(color).to_have_value("#4075bc")
@@ -74,6 +82,12 @@ def exercise(page):
     expect(textbox).to_contain_text("比较受试者的分组")
     expect(textbox).to_have_css("border-left-color","rgb(0, 128, 96)")
     content=textbox.locator('[data-note-action="open"]')
+    content.hover()
+    for target in (textbox,content):
+        expect(target).to_have_css("background-color","rgba(0, 0, 0, 0)")
+    card=f.locator(".asset-card").filter(has_text="比较受试者的分组")
+    for value in ("文本框 · 方法","#实验","#比较"):
+        expect(card).to_contain_text(value)
     def check_font_size(points,page_points=510):
         actual=content.evaluate("el=>parseFloat(getComputedStyle(el).fontSize)")
         page_width=sheet.evaluate("el=>parseFloat(el.style.width)")
@@ -82,6 +96,9 @@ def exercise(page):
     content.click()
     expect(size).to_have_value("18.5")
     expect(color).to_have_value("#008060")
+    expect(group).to_have_value("method")
+    controls.get_by_role("button",name="移除标签 实验").click()
+    group.select_option("question")
     # Keyboard editing of Chinese multiline prose must not move to the next page.
     editor.press("ArrowRight")
     expect(f.locator('[data-r="page"]')).to_have_value("1")
@@ -92,6 +109,18 @@ def exercise(page):
     check_font_size(18.5)
     content.focus()
     content.press("Enter")
+    expect(group).to_have_value("method")
+    controls.get_by_role("button",name="移除标签 实验").click()
+    f.locator("#note-groups").click()
+    manager=dlg.locator(".group-manager")
+    manager.get_by_label("分类名称").fill("复核")
+    manager.get_by_role("button",name="添加分类").click()
+    expect(manager.locator("[role=status]")).to_contain_text("复核")
+    custom_group=manager.locator("select").input_value()
+    f.locator("#close-dialog").click()
+    group.select_option(label="复核")
+    tags.fill("补充")
+    tags.press("Enter")
     size.fill("24")
     save_box("按样本量核对分组")
     check_font_size(24)
@@ -117,17 +146,26 @@ def exercise(page):
     f.locator(".pr-placement-target").click(position={"x":50,"y":60})
     expect(size).to_have_value("18.5")
     expect(color).to_have_value("#008060")
+    expect(group).to_have_value("method")
+    for tag in ("比较","实验"):
+        expect(controls.get_by_role("button",name="移除标签 "+tag)).to_be_visible()
     size.fill("18")
     controls.get_by_role("button",name="跟随分类").click()
     save_box("非标准 PDF 页面单位")
     check_font_size(18,1020)
-    expect(textbox).to_have_css("border-left-color","rgb(135, 84, 139)")
+    expect(textbox).to_have_css("border-left-color","rgb(64, 108, 136)")
     f.locator("#to-library").click()
     f.locator(".paper-row").filter(has_text="Placed notes").click()
     expect(f.locator('[data-r="page"]')).to_have_value("2")
     f.locator('[data-r="prev"]').click()
     expect(textbox).to_be_visible()
     check_font_size(24)
+    content.click()
+    expect(group).to_have_value(custom_group)
+    for tag in ("比较","补充"):
+        expect(controls.get_by_role("button",name="移除标签 "+tag)).to_be_visible()
+    expect(controls.get_by_role("button",name="移除标签 实验")).to_have_count(0)
+    editor.press("Escape")
     assert textbox.evaluate("node=>[node.style.left,node.style.top,node.style.width,node.style.height]")==remaining
     assert sticky.evaluate("node=>[node.style.left,node.style.top]")==first_position
     f.locator("#export-menu").click()
@@ -135,9 +173,14 @@ def exercise(page):
         dlg.get_by_role("button",name="导出含笔记的 PDF",exact=False).click()
     exported=Path(saved.value.path()).read_bytes()
     with pymupdf.open(stream=exported,filetype="pdf") as check:
-        colors={a.type[1]:a.colors["stroke"] for a in check[0].annots() if a.type[1] in ("Text","FreeText")}
-        for kind, rgb in (("Text",(33,91,180)),("FreeText",(0,128,96))):
-            assert [round(c*255) for c in colors[kind]]==list(rgb), colors
+        source_page=check[0]
+        pin=next(a for a in source_page.annots() if a.type[1]=="Text")
+        assert [round(c*255) for c in pin.colors["stroke"]]==[33,91,180]
+        box=next(a for a in source_page.annots() if a.type[1]=="FreeText")
+        assert check.xref_get_key(box.xref,"C")==("array","[]")
+        appearance=int(check.xref_get_key(box.xref,"AP/N")[1].split()[0])
+        outline=next(line.split()[:3] for line in check.xref_stream(appearance).splitlines() if line.endswith(b" RG"))
+        assert [round(float(channel)*255) for channel in outline]==[0,128,96]
     f.locator("#to-library").click()
     f.locator("#import-file").set_input_files({"name":"Exported copy.pdf","mimeType":"application/pdf","buffer":exported})
     pin=f.get_by_role("button",name="打开 PDF 中的便利贴")
@@ -152,7 +195,10 @@ def exercise(page):
     assert int(f.locator('[data-r="page"]').input_value())>2
     f.get_by_role("button",name="返回跳转前的位置").click()
     expect(f.locator('[data-r="page"]')).to_have_value("1")
-    f.get_by_role("button",name="阅读 PDF 文本框全文").click()
+    embedded=f.get_by_role("button",name="阅读 PDF 文本框全文")
+    embedded.hover()
+    expect(embedded).to_have_css("background-color","rgba(0, 0, 0, 0)")
+    embedded.click()
     expect(dlg.locator(".embedded-note-text")).to_have_text("按样本量核对分组")
     f.locator("#close-dialog").click()
     f.locator("#to-library").click()

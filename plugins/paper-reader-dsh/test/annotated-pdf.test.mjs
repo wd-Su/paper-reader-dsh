@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { inflateSync } from 'node:zlib';
-import { PDFArray, PDFDict, PDFDocument, PDFName, PDFNumber, PDFString, degrees } from 'pdf-lib';
+import { PDFArray, PDFDict, PDFDocument, PDFName, PDFNumber, PDFString, degrees, rgb } from 'pdf-lib';
 import { AnnotationMode, getDocument } from 'pdfjs-dist/legacy/build/pdf.mjs';
 import { makeAnnotatedPdf } from '../src/annotated-pdf.mjs';
 
@@ -75,9 +75,9 @@ test('export preserves original page objects and projects highlights into a crop
   assert.equal(await makeAnnotatedPdf({bytes,doc:{...doc,assets:[]}}),bytes);
 });
 
-test('custom colors reach native annotation metadata and visible appearances for all six mark types',async()=>{
+test('custom colors reach visible appearances and a transparent textbox preserves the underlying page',async()=>{
   const input=await PDFDocument.create();
-  input.addPage([340,450]);
+  input.addPage([340,450]).drawRectangle({x:200,y:220,width:40,height:35,color:rgb(.2,.6,.4)});
   const styles=['highlight','underline','wavy','strikeout'];
   const colors=['#FF0000','#00FF00','#0000FF','#FF00FF','#FFFF00','#00FFFF','#327F80'];
   const assets=styles.map((style,i)=>({id:style,type:'annotation',group:'question',page:1,style,color:colors[i],
@@ -85,21 +85,34 @@ test('custom colors reach native annotation metadata and visible appearances for
   assets.push({id:'sticky',type:'note',noteKind:'sticky',page:1,color:colors[4],text:'pin',placement:{x:.5,y:.1}},
     {id:'textbox',type:'note',noteKind:'textbox',page:1,color:colors[5],text:'box',placement:{x:.5,y:.4}},
     {...assets[0],id:'legacy',color:undefined});
-  const saved=await PDFDocument.load(await makeAnnotatedPdf({bytes:await input.save(),doc:{kind:'pdf',assets}}));
+  const bytes=await makeAnnotatedPdf({bytes:await input.save(),doc:{kind:'pdf',assets}});
+  const saved=await PDFDocument.load(bytes);
   const annotations=saved.getPage(0).node.Annots().asArray().map(ref=>saved.context.lookup(ref));
   for (const [i,asset] of assets.entries()) {
     const dict=annotations.find(a=>a.get(name('NM'))?.decodeText()==='paper-reader-'+asset.id);
     const values=dict.lookup(name('C'),PDFArray).asArray().map(x=>x.asNumber());
     const expected=[1,3,5].map(start=>parseInt(colors[i].slice(start,start+2),16));
-    assert.deepEqual(values.map(x=>Math.round(x*255)),expected);
+    assert.deepEqual(values.map(x=>Math.round(x*255)),asset.noteKind==='textbox'?[]:expected);
     const stream=dict.lookup(name('AP'),PDFDict).lookup(name('N'));
     const commands=inflateSync(stream.getContents()).toString('ascii');
     const channels=expected.map(x=>x/255).join(' ');
     const painting=asset.noteKind==='textbox' || ['underline','wavy','strikeout'].includes(asset.style) ? 'RG' : 'rg';
     assert.ok(commands.includes(channels+' '+painting),asset.id);
     if (asset.noteKind==='sticky') assert.match(commands,/0 0 0 rg BT \/NumberFont/);
-    if (asset.noteKind==='textbox') assert.match(commands,/0\.93 1 1 rg/);
   }
+  const task=getDocument({data:bytes});
+  try {
+    const pdf=await task.promise, page=await pdf.getPage(1), viewport=page.getViewport({scale:1});
+    const image=pdf.canvasFactory.create(viewport.width,viewport.height);
+    try {
+      // Check the colored source artwork through both the printed page content and the live annotation.
+      for (const annotationMode of [AnnotationMode.DISABLE,AnnotationMode.ENABLE]) {
+        await page.render({canvas:image.canvas,canvasContext:image.context,viewport,annotationMode}).promise;
+        const [x,y]=viewport.convertToViewportPoint(225,230);
+        assert.deepEqual(Array.from(image.context.getImageData(x,y,1,1).data),[51,153,102,255]);
+      }
+    } finally {pdf.canvasFactory.destroy(image);}
+  } finally {await task.destroy();}
 });
 
 test('editable PDF ink paints separate strokes and taps at the same locations on cropped and rotated pages',async()=>{
@@ -193,7 +206,7 @@ test('positioned notes keep their original page anchors, editable text and close
     assets.push({id:'s'+angle,type:'note',noteKind:'sticky',page:pageNumber,group:'idea',
       placement:{x:.1,y:.28},text:fullSticky,tags:['待验证']},
     {id:'b'+angle,type:'note',noteKind:'textbox',page:pageNumber,group:'method',
-      placement:{x:.3,y:.2,width:.45,height:.13},text:fullBox});
+      placement:{x:.3,y:.2,width:.45,height:.13},text:fullBox,tags:['要复核']});
   }
   assets.push({id:'n',type:'note',page:1,text:'普通页笔记正文。'});
   const original=await input.save(), bytes=await makeAnnotatedPdf({bytes:original,doc:{kind:'pdf',assets}});
@@ -211,6 +224,9 @@ test('positioned notes keep their original page anchors, editable text and close
       const raw=saved.getPages()[i-1].node.Annots().lookup(0,PDFDict);
       assert.equal(raw.lookup(name('Popup'),PDFDict).get(name('Open')).toString(),'false');
       assert.match(raw.get(name('Subj')).decodeText(),/#待验证/);
+      const freeText=saved.getPages()[i-1].node.Annots().asArray().map(ref=>saved.context.lookup(ref))
+        .find(dict=>dict.get(name('Subtype')).toString()==='/FreeText');
+      assert.match(freeText.get(name('Subj')).decodeText(),/^方法.*#要复核$/);
       const pin=vp.convertToViewportPoint(sticky.rect[0],sticky.rect[3]);
       assert.ok(Math.abs(pin[0]-.1*old.width)<.01 && Math.abs(pin[1]-.28*old.height)<.01);
       const [x0,y0,x1,y1]=vp.convertToViewportRectangle(box.rect);
@@ -236,7 +252,7 @@ test('positioned notes keep their original page anchors, editable text and close
     }
     let appendix='';
     for (let i=5;i<=pdf.numPages;i++) appendix+=(await (await pdf.getPage(i)).getTextContent()).items.map(r=>r.str).join('');
-    assert.ok(appendix.includes(fullSticky) && appendix.includes(fullBox) && appendix.includes('#待验证'));
+    assert.ok(appendix.includes(fullSticky) && appendix.includes(fullBox) && appendix.includes('#待验证') && appendix.includes('#要复核'));
   } finally { await source.destroy();await output.destroy(); }
 });
 

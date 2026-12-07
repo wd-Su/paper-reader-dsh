@@ -245,7 +245,7 @@ function* wrappedParagraph(text, measure, size, width, charset) {
   if (line) yield line.trimEnd();
 }
 
-function textboxAppearance(text,width,height,color,background,fontKey,{font,charset,measure},size,userUnit) {
+function textboxAppearance(text,width,height,color,fontKey,{font,charset,measure},size,userUnit) {
   const pad=Math.min(4/userUnit,size*.4,width/5,height/5), leading=size*1.35, usable=width-2*pad;
   const capacity=Math.max(1,Math.floor((height-2*pad-size)/leading)+1);
   const lines=[];
@@ -264,8 +264,8 @@ function textboxAppearance(text,width,height,color,background,fontKey,{font,char
     while (last.length && measure(last.join('')+'…')*size>usable) last.pop();
     lines[capacity-1]=last.join('')+'…';
   }
-  const commands=['q',background+' rg',color.join(' ')+' RG','0.8 w',
-    '0.4 0.4 '+(width-.8)+' '+(height-.8)+' re B','0 0 '+width+' '+height+' re W n',
+  const commands=['q',color.join(' ')+' RG','0.8 w',
+    '0.4 0.4 '+(width-.8)+' '+(height-.8)+' re S','0 0 '+width+' '+height+' re W n',
     'BT',fontKey+' '+size+' Tf','0.16 0.17 0.25 rg'];
   lines.forEach((line,i)=>{
     if (line) commands.push('1 0 0 1 '+pad+' '+(height-pad-size-i*leading)+' Tm',font.encodeText(line).toString()+' Tj');
@@ -337,7 +337,8 @@ function positionedNote(pdf,page,asset,typography,geometry,number) {
   // An appearance draws in upright local coordinates. This matrix carries its
   // horizontal/vertical axes into the unrotated PDF annotation rectangle.
   const appearance={Type:'XObject',Subtype:'Form',BBox:[0,0,width,height]};
-  const entry={Type:'Annot',P:page.ref,Subtype:sticky?'Text':'FreeText',Rect:bounds,F:4,C:color,
+  // FreeText uses C for its background. Its colored outline lives in the appearance.
+  const entry={Type:'Annot',P:page.ref,Subtype:sticky?'Text':'FreeText',Rect:bounds,F:4,C:sticky?color:[],
     NM:PDFHexString.fromText('paper-reader-'+asset.id),T:PDFHexString.fromText(kind),
     Subj:PDFHexString.fromText(info),Contents:PDFHexString.fromText(asset.text || '')};
   let commands;
@@ -367,8 +368,7 @@ function positionedNote(pdf,page,asset,typography,geometry,number) {
     }
     appearance.Resources={Font:{[fontKey.decodeText()]:typography.font.ref}};
     const size=(asset.fontSize ?? assetTags.textboxFont.defaultSize)/userUnit;
-    const background=asset.color ? color.map(c=>.93+.07*c).join(' ') : '0.978 0.975 0.991';
-    commands=textboxAppearance(asset.text || '',width,height,color,background,fontKey,typography,size,userUnit);
+    commands=textboxAppearance(asset.text || '',width,height,color,fontKey,typography,size,userUnit);
     entry.DA=PDFString.of(fontKey+' '+size+' Tf 0.16 0.17 0.25 rg');
     entry.Rotate=((page.getRotation().angle%360)+360)%360;
     entry.Q=0;

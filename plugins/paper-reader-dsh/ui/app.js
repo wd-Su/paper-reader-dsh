@@ -317,6 +317,7 @@
         onAnnotate:(selection,preset)=>editAsset({type:'annotation',...selection},preset),
         onPlaceNote:location=>editAsset({type:'note',...location}),
         getTextboxDefaults:()=>annotationDefaults('textbox'),
+        createTextboxTagEditor:asset=>tagEditor(asset,state.doc.assets,{prefix:'textbox-'}),
         getInkDefaults:()=>annotationDefaults('ink'),
         onSaveInk:async ({page,strokes,color,lineWidth,inkPageSize},makeDefault)=>{
           if(state.viewer!==viewer) throw new Error('请在当前论文中保存手绘笔记。');
@@ -328,11 +329,9 @@
         },
         onSaveTextbox:async (draft,makeDefault)=>{
           if (state.viewer!==viewer) throw new Error('请在当前论文中保存文本框。');
-          const previous=draft.id && noteIndex(state.doc.assets).byId.get(draft.id);
-          const settings=previous || annotationDefaults('textbox');
-          const asset=draft.id ? {id:draft.id} : {type:'note',noteKind:'textbox',page:draft.page,placement:draft.placement,group:settings.group,tags:settings.tags};
-          Object.assign(asset,{text:draft.text,fontSize:draft.fontSize,color:draft.color ?? null});
-          const saved=await saveAnnotation(doc.id,asset,Boolean(draft.id),makeDefault?'textbox':null,settings);
+          const asset=draft.id ? {id:draft.id} : {type:'note',noteKind:'textbox',page:draft.page,placement:draft.placement};
+          Object.assign(asset,{text:draft.text,fontSize:draft.fontSize,color:draft.color,group:draft.group,tags:draft.tags});
+          const saved=await saveAnnotation(doc.id,asset,Boolean(draft.id),makeDefault?'textbox':null);
           await refreshDoc(doc.id);
           return saved;
         },
@@ -504,13 +503,12 @@
   function isTranslation(asset) {
     return asset.type==='annotation' && asset.style==='wavy' && asset.tags?.some(tag=>tagKey(tag)==='翻译');
   }
-  async function saveAnnotation(docId,asset,requireExisting,scope,base={}) {
+  async function saveAnnotation(docId,asset,requireExisting,scope) {
     const params={id:docId,asset,requireExisting};
     if (scope) {
-      const values={...base,...asset};
-      const settings={group:values.group,tags:values.tags || [],color:values.color ?? null};
-      if(scope==='textbox') settings.fontSize=values.fontSize;
-      if(scope==='ink') settings.lineWidth=values.lineWidth;
+      const settings={group:asset.group,tags:asset.tags || [],color:asset.color ?? null};
+      if(scope==='textbox') settings.fontSize=asset.fontSize;
+      if(scope==='ink') settings.lineWidth=asset.lineWidth;
       params.defaultPrefs={annotationDefaults:{[scope]:settings}};
       if(Object.hasOwn(markStyles,scope)) params.defaultPrefs.defaultMarkStyle=scope;
     }
@@ -555,9 +553,9 @@
     }
     return list;
   }
-  function tagEditor(asset,assets,requiredTag) {
+  function tagEditor(asset,assets,{requiredTag,prefix=''}={}) {
     const field=el('div','tag-editor'), input=el('input'), label=el('label','field-label','标签');
-    label.htmlFor=input.id='edit-tags'; input.autocomplete='off'; input.placeholder='输入标签，按回车添加，可用逗号分隔';
+    label.htmlFor=input.id=prefix+'edit-tags'; input.autocomplete='off'; input.placeholder='输入标签，按回车添加，可用逗号分隔';
     const current=el('div','asset-tags'), choices=el('div','tag-choices'), entry=el('div','tag-entry');
     const all=noteIndex(assets).tags;
     let tags=[...(asset.tags || [])], composing=false, edited=false;
@@ -594,7 +592,7 @@
       input.setCustomValidity(''); input.value=''; paint(); return true;
     }
     const add=action('添加',()=>{commit();input.focus();},'secondary small');
-    add.id='add-tag';
+    add.id=prefix+'add-tag';
     input.addEventListener('compositionstart',()=>{composing=true;});
     input.addEventListener('compositionend',()=>{composing=false;paint();});
     input.addEventListener('input',()=>{
@@ -709,7 +707,7 @@
     if(asset.quote) form.append(el('blockquote','',asset.quote));
     const details=shortcut?el('details','translation-settings'):el('div');
     if(shortcut) details.append(el('summary','','批注设置'));
-    const tagInput=tagEditor(asset,doc.assets,shortcut?'翻译':null);
+    const tagInput=tagEditor(asset,doc.assets,{requiredTag:shortcut?'翻译':null});
     const makeDefault=el('input'), defaultLabel=el('label','annotation-default');
     makeDefault.type='checkbox';makeDefault.name='makeDefault';
     defaultLabel.append(makeDefault,'设为默认设置');
