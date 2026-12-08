@@ -233,6 +233,22 @@ window.__ModuleLoader__.load({
     let activeController = null
     let readerFrame = null
 
+    async function requestTranslation(request, { force = false, signal } = {}) {
+      const desktop = window.__DSH_TRANSPORT__
+      const send = desktop?.fetch ? desktop.fetch.bind(desktop) : window.fetch.bind(window)
+      const response = await send(desktop?.fetch ? 'api/wordbook' : '/api/wordbook', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ ...request, force }),
+        signal,
+      })
+      const data = await response.json().catch(() => null)
+      if (!response.ok || !data?.ok || !data.entry?.translation) {
+        throw new Error(data?.error?.message || `翻译服务未返回译文（HTTP ${response.status}）。`)
+      }
+      return data
+    }
+
     async function translate(payload, options) {
       stopSpeech()
       activeController?.abort()
@@ -261,29 +277,9 @@ window.__ModuleLoader__.load({
         copied: false,
       })
       try {
-        const desktop = window.__DSH_TRANSPORT__
-        const send = desktop?.fetch ? desktop.fetch.bind(desktop) : window.fetch.bind(window)
-        const response = await send(desktop?.fetch ? 'api/wordbook' : '/api/wordbook', {
-          method: 'POST',
-          headers: { 'content-type': 'application/json' },
-          body: JSON.stringify({
-            ...request,
-            force: Boolean(options && options.force),
-          }),
-          signal: controller.signal,
-        })
-        let data = null
-        try {
-          data = await response.json()
-        } catch {
-          data = null
-        }
+        const data = await requestTranslation(request, { force: Boolean(options?.force), signal: controller.signal })
         if (activeController !== controller) return
-        if (!response.ok || !data || data.ok !== true) {
-          const message = (data && data.error && data.error.message) || `HTTP ${response.status}`
-          throw new Error(message)
-        }
-        const entry = data.entry || {}
+        const entry = data.entry
         setState({
           status: 'done',
           text: entry.text || payload.text,
@@ -848,13 +844,24 @@ window.__ModuleLoader__.load({
               if (!event.cancelable || event.defaultPrevented || !payload || typeof payload.text !== 'string' ||
                 !payload.text.trim() || typeof payload.pageTitle !== 'string' || typeof payload.context !== 'string' ||
                 typeof payload.pagePath !== 'string' || !paperPagePath.test(payload.pagePath)) return
+              if (event.type === 'dsh-wordbook:translate-for-note') {
+                if (typeof payload.respondWith !== 'function') return
+                event.preventDefault()
+                const { text, context, pageTitle, pagePath } = payload
+                payload.respondWith(requestTranslation({ text, context, pageTitle, pagePath, includePronunciation:true }).then(({ entry }) => ({
+                  translation: entry.translation, phonetic: entry.phonetic,
+                })))
+                return
+              }
               event.preventDefault()
               if (document.activeElement?.tagName === 'IFRAME') readerFrame = document.activeElement
               void translate(payload)
             }
             window.addEventListener('dsh-wordbook:translate-selection', onSelection)
+            window.addEventListener('dsh-wordbook:translate-for-note', onSelection)
             return () => {
               window.removeEventListener('dsh-wordbook:translate-selection', onSelection)
+              window.removeEventListener('dsh-wordbook:translate-for-note', onSelection)
               resetState()
             }
           },

@@ -25,6 +25,10 @@ class TranslationModel(BaseHTTPRequestHandler):
         request = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         prompt = json.dumps(request["messages"], ensure_ascii=False)
         self.server.prompts.append(prompt)
+        if self.server.hold_next:
+            self.server.hold_next = False
+            self.server.started.set()
+            assert self.server.resume.wait(15)
         if "conductors" in prompt:
             translation = TRANSLATIONS[0]
         elif "invoice" in prompt:
@@ -33,7 +37,9 @@ class TranslationModel(BaseHTTPRequestHandler):
             translation = "缺少原句"
         background = "再次核对当前句子的语境。" if len(self.server.prompts) == 3 else "依据当前句子的语境翻译。"
         result = json.dumps({"kind":"word", "language":"en", "targetLanguage":"zh-Hans",
-                             "translation":translation, "background":background}, ensure_ascii=False)
+                             "translation":"" if self.server.fail_next else translation,
+                             "phonetic":"/tʃɑːdʒ/", "background":background}, ensure_ascii=False)
+        self.server.fail_next = False
         self.send_response(200)
         self.send_header("Content-Type", "text/event-stream")
         self.end_headers()
@@ -88,6 +94,9 @@ def reader_alone(page):
     select_charge(frame, 0)
     frame.locator('[data-r="translate"]').click()
     expect(frame.locator('[data-r="status"]')).to_contain_text("安装并启用「划词翻译词库」")
+    frame.get_by_role("button", name="翻译并批注", exact=True).click()
+    expect(frame.locator('[data-r="status"]')).to_contain_text("手写翻译批注")
+    expect(frame.locator(".asset-card")).to_have_count(0)
     expect(page.locator("[data-wordbook-root]")).to_have_count(0)
     frame.locator('[data-r="translationMark"]').click()
     frame.locator("#edit-note").fill("这段语境中指电荷。")
@@ -154,6 +163,76 @@ def exercise(page, model, storage):
     assert len(model.prompts) == 3
 
 
+def automatic_note(page, model, storage):
+    # The same failure can be retried in place. Once requested, the save belongs
+    # to the original paper and anchor even when another page is currently open.
+    frame, uri = open_paper(page)
+    frame.locator("body").evaluate("""async () => paperReader.call('setPrefs', {prefs:{annotationDefaults:{
+      translation:{group:'method', tags:['生词'], color:'#337788'}
+    }}})""")
+    frame.locator("#back-dsh").click()
+    page.get_by_role("button", name="论文阅读", exact=True).click()
+    frame.locator(".paper-row").filter(has_text="Charge study").click()
+    auto = frame.get_by_role("button", name="翻译并批注", exact=True)
+    note = frame.locator(".asset-card")
+    model.fail_next = True
+    before = len(model.prompts)
+    select_charge(frame, 0)
+    auto.click()
+    expect(frame.locator('[data-r="status"]')).to_contain_text("未返回有效译文")
+    expect(note).to_have_count(0)
+    assert not entries(storage)
+
+    model.hold_next = True
+    span, point = select_charge(frame, 0)
+    span.click(button="right", position=point)
+    frame.get_by_role("menuitem", name="翻译并批注", exact=True).click()
+    assert model.started.wait(10)
+    auto.click()
+    frame.locator('[data-r="next"]').click()
+    expect(frame.locator('[data-r="page"]')).to_have_value("2")
+    model.resume.set()
+    expect(note).to_contain_text("电荷")
+    expect(note).to_contain_text("/tʃɑːdʒ/")
+    expect(note).to_contain_text("#翻译")
+    expect(note).to_contain_text("#生词")
+    expect(note).to_have_attribute("data-group", "method")
+    expect(note).to_have_css("border-left-color", "rgb(51, 119, 136)")
+    expect(note).to_contain_text("波浪线")
+    assert len(model.prompts) == before + 2
+    saved = entries(storage)
+    assert len(saved) == 1 and saved[0]["context"]["pagePath"] == uri + "#page=1"
+    assert saved[0]["phonetic"] == "/tʃɑːdʒ/"
+    expect(frame.locator(".pr-ink")).to_have_count(0)
+    frame.locator('[data-r="prev"]').click()
+    expect(frame.locator(".pr-ink")).to_have_count(1)
+    note.get_by_role("button", name="编辑", exact=True).click()
+    frame.locator("#edit-note").fill("我校订的电荷释义")
+    frame.locator("#sheet-modal").get_by_role("button", name="保存", exact=True).click()
+    span.click(button="right", position=point)
+    frame.get_by_role("menuitem", name="翻译并批注", exact=True).click()
+    expect(frame.locator("#toast")).to_have_text("这处选文已有翻译批注。")
+    expect(note).to_contain_text("我校订的电荷释义")
+    expect(note).to_have_count(1)
+    assert len(model.prompts) == before + 2
+    # A different occurrence of the same word gets its own note and meaning.
+    frame.locator('[data-r="next"]').click()
+    select_charge(frame, 1)
+    model.started.clear()
+    model.resume.clear()
+    model.hold_next = True
+    auto.click()
+    assert model.started.wait(10)
+    frame.locator("#back-dsh").click()
+    page.get_by_role("button", name="论文阅读", exact=True).click()
+    frame.locator(".paper-row").filter(has_text="Charge study").click()
+    expect(frame.locator(".pr-pdf-text")).to_contain_text(PAGES[1])
+    model.resume.set()
+    expect(note.filter(has_text="服务费")).to_contain_text("/tʃɑːdʒ/")
+    expect(note).to_have_count(2)
+    expect(page.locator("[data-wordbook-root]")).to_have_count(0)
+
+
 if __name__ == "__main__":
     run = runpy.run_path(str(Path(__file__).with_name("native-startup.py")))["run"]
     wordbook = Path(__file__).resolve().parents[2]/"dsh-wordbook"
@@ -167,12 +246,18 @@ if __name__ == "__main__":
                  {"id":"wordbook", "name":"@local/dsh-wordbook",
                   "config":{"storageDir":str(storage), "provider":"deepseek-official", "model":"reader-wordbook-test"}}]
         model.prompts = []
+        model.fail_next = model.hold_next = False
+        model.started, model.resume = threading.Event(), threading.Event()
         threading.Thread(target=model.serve_forever, daemon=True).start()
         try:
             run(directory/"standalone", reader_alone, extra_env={"DEEPSEEK_BASE_URL":base})
             assert not model.prompts
             run(directory/"linked", lambda page:exercise(page, model, storage), json.dumps(patch), {"DEEPSEEK_BASE_URL":base},
                 extra_bundles={"@local/dsh-wordbook":wordbook})
+            note_storage = directory/"annotation-vocabulary"
+            patch[1]["config"]["storageDir"] = str(note_storage)
+            run(directory/"notes", lambda page:automatic_note(page, model, note_storage), json.dumps(patch),
+                {"DEEPSEEK_BASE_URL":base}, extra_bundles={"@local/dsh-wordbook":wordbook})
         finally:
             model.shutdown()
     print("Standalone reader and optional sibling wordbook verified with a loopback model and temporary JSONL records.")

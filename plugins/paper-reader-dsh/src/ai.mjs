@@ -53,7 +53,8 @@ async function questionEnvelope(input,model,captures) {
   if (input.threadId && !thread) throw new Error('这个会话已不存在，请新建会话。');
   const opt = input.options ?? {};
   const sections = [], pages = new Set();
-  const selection = configured(opt,'includeSelection',true) ? cap(input.selection,4000) : '';
+  const selection = configured(opt,'includeSelection',true) && typeof input.selection==='string' ? input.selection.trim() : '';
+  if(selection.length>120000) throw new Error('单次提问的选文最多 120000 个字符，请缩短选区。');
   if (configured(opt,'includeTitle',true)) sections.push('论文名称\n'+doc.title);
   if (selection) {
     pages.add(page);
@@ -114,7 +115,7 @@ async function answerOnce(input,model,captures) {
   const id = input.docId;
   const {turn,threadId}=await storeCall('saveAnswer',{id,threadId:input.threadId,captures,turn:{
     id:input.turnId || randomUUID(),page:input.page ?? 1,captures:preview.captures,evidencePages:preview.pages,
-    quote:configured(input.options ?? {},'includeSelection',true) ? cap(input.selection,4000) : '',
+    quote:configured(input.options ?? {},'includeSelection',true) ? cap(input.selection,120000) : '',
     question:cap(input.question,3200),answer}});
   return {answer:turn.answer,threadId,pages:turn.evidencePages ?? preview.pages};
 }

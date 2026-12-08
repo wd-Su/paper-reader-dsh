@@ -195,6 +195,16 @@ test('custom tags and reading categories survive editing, exact searches and res
   await assert.rejects(storeCall('saveAsset',{id,asset:mark,requireExisting:true}),/已经被删除/);
   assert.equal((await storeCall('get',{id})).assets.length,1);
 });
+test('a repeated automatic translation cannot overwrite a user-edited note', async t => {
+  await temporary(t);
+  const {id}=await storeCall('importFile',textDoc);
+  const asset={id:'translation-1-0-2',type:'annotation',quote:'引文',style:'wavy',tags:['翻译'],text:'初次翻译'};
+  await storeCall('saveAsset',{id,asset,createOnly:true});
+  const edited=await storeCall('saveAsset',{id,asset:{id:asset.id,text:'我校订的译文'},requireExisting:true});
+  const repeated=await storeCall('saveAsset',{id,asset,createOnly:true});
+  assert.deepEqual(repeated,edited);
+  assert.deepEqual((await storeCall('get',{id})).assets,[edited]);
+});
 test('annotation styles survive edits, Markdown export and backup alongside marks from older readers', async t => {
   const dir=await temporary(t);
   const {id}=await storeCall('importFile',textDoc);

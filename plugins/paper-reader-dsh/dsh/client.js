@@ -22,6 +22,146 @@ window.__ModuleLoader__.load({
       return selected ? { provider: selected.provider, model: selected.model } : undefined;
     }
 
+    const paperId = /^[a-f0-9]{64}$/;
+    const paperUri = /我正在阅读的论文位置：paper-reader:\/\/document\/([a-f0-9]{64})(?:#page=(\d+))?(?=\s|$)/g;
+    const validPage = n => Number.isSafeInteger(n) && n > 0;
+    // Older search and reader plugins stored a bare document ID in this key.
+    // Keep an in-memory copy for browsers that disable sessionStorage.
+    let pendingLaunch;
+    function rememberLaunch(target) {
+      pendingLaunch = target;
+      try { sessionStorage.setItem('paper-reader-launch-id', JSON.stringify(target)); } catch {}
+    }
+    function takeLaunch() {
+      let raw;
+      try {
+        raw = sessionStorage.getItem('paper-reader-launch-id');
+        sessionStorage.removeItem('paper-reader-launch-id');
+      } catch {}
+      let value = pendingLaunch;
+      pendingLaunch = null;
+      if (raw) {
+        if (paperId.test(raw)) return {docId:raw};
+        try { value = JSON.parse(raw); } catch { return null; }
+      }
+      return value && paperId.test(value.docId) ? value : null;
+    }
+
+    function paperQuestion(text, from = 0) {
+      paperUri.lastIndex = from;
+      const m = paperUri.exec(text);
+      if (!m) return;
+      const page = Number(m[2] || text.slice(paperUri.lastIndex).match(/\n提问位置：阅读器第 (\d+) 页/)?.[1]);
+      const count = Number(text.slice(paperUri.lastIndex).match(/\n阅读器总页数：(\d+)\b/)?.[1]);
+      if (validPage(page)) return {start:m.index, end:paperUri.lastIndex, data:{docId:m[1], page, count}};
+    }
+    function citedPages(blocks) {
+      const pages = new Set();
+      for (const block of blocks || []) {
+        if (block.kind !== 'text') continue;
+        // A page token used as a code example is not a citation.
+        const prose = block.text.replace(/^[ \t]*(`{3,}|~{3,})[^\n]*\n[\s\S]*?(?:^\s*\1[ \t]*$|(?![\s\S]))/gm, '')
+          .replace(/(`+)[\s\S]*?\1/g, '');
+        for (const m of prose.matchAll(/(?<!\\)\[p\.\s*(\d+)\]/gi)) {
+          if (validPage(Number(m[1]))) pages.add(Number(m[1]));
+        }
+      }
+      return pages;
+    }
+    function toolPaper(result) {
+      if (result?.kind !== 'tool-result' || result.isError) return;
+      try {
+        if (result.name === 'paper_reader_page_image') {
+          const args = JSON.parse(result.call.argsRaw);
+          return {docId:args.docId, pages:[{page:args.page}]};
+        }
+        if (result.name === 'paper_reader_pages' || result.name === 'paper_reader_open_file') {
+          return JSON.parse(result.content?.find(value=>value.type==='text')?.text);
+        }
+      } catch { /* Older or interrupted tool logs may have incomplete JSON. */ }
+    }
+    function turnPapers(chat, turnNumber) {
+      const papers = new Map();
+      let origin;
+      for (const key of chat.locations.getTurn(turnNumber)) {
+        const node = chat.nodes.get(key);
+        if (node?.kind === 'user') {
+          for (const part of node.data.content || []) {
+            if (part.type === 'text') origin = paperQuestion(part.text)?.data || origin;
+          }
+        } else if (node?.kind === 'tool-call') {
+          const doc = toolPaper(node.data.root);
+          if (!doc || !paperId.test(doc.docId)) continue;
+          const paper = papers.get(doc.docId) || {docId:doc.docId, pages:new Set()};
+          if (doc.title) paper.title=doc.title;
+          if (validPage(doc.pageCount)) paper.count=doc.pageCount;
+          for (const item of doc.pages || []) paper.pages.add(item.page);
+          papers.set(doc.docId,paper);
+        }
+      }
+      if (origin && !papers.has(origin.docId)) papers.set(origin.docId,{docId:origin.docId,count:origin.count,pages:new Set()});
+      return {papers, origin};
+    }
+    function navigationForTurn(chat, turn, cited) {
+      let context=turnPapers(chat,turn.turn);
+      if (context.papers.size || !cited.size) return context;
+      // A follow-up may cite the preceding answer without calling a reader tool
+      // again. Stop at a change of topic or an ambiguous multi-paper exchange.
+      const order=chat.timeline.turnOrder;
+      for (let i=order.indexOf(turn.turn)-1; i>=0; i--) {
+        const previous=chat.timeline.turns.get(order[i]);
+        if (!previous) break;
+        context=turnPapers(chat,previous.turn);
+        if (context.papers.size===1) return context;
+        if (context.papers.size || !citedPages(previous.data.get('turn-tail')?.closing?.blocks).size) break;
+      }
+      return {papers:new Map()};
+    }
+    function registerPaperNavigation(ctx) {
+      function open(target) {
+        rememberLaunch(target);
+        ctx.layout.selectPanel(panelId);
+      }
+      const style = {color:'inherit',font:'inherit',cursor:'pointer',textDecoration:'underline',textUnderlineOffset:3};
+      function link(label, target, key) {
+        return h('button', {key, type:'button', style, onClick:()=>open(target)}, label);
+      }
+      ctx.uiConversation.userText.register({
+        id:'paper-reader-source', order:20,
+        match(text, from) {
+          const match = paperQuestion(text, from);
+          if (match) return {id:'paper-reader-source', ...match};
+        },
+      });
+      ctx.slots.inject('conversation.user.text.node', () => ctx.slots.register({
+        name:'conversation.user.text.node', key:'paper-reader-source', priority:100,
+      }, ({node, interactive, raw}) => interactive ? link('返回原阅读页 · 第 '+node.data.page+' 页', node.data) : raw));
+      ctx.slots.inject('conversation.chat.turnTail', () => ctx.slots.register({
+        name:'conversation.chat.turnTail', id:'paper-reader-pages', order:20,
+        inject:sessionId=>({readChat:()=>ctx.uiConversation.binding(ctx.sessions.binding(sessionId)).snapshot.getSnapshot().views.get('chat')}),
+      }, ({turn, readChat}) => {
+        const chat = readChat();
+        if (!chat) return null;
+        // Chat's turn-local index is also reconstructed when a session is reopened.
+        const cited=citedPages(turn.data.get('turn-tail')?.closing?.blocks);
+        const {origin,papers}=navigationForTurn(chat,turn,cited);
+        if (!papers.size) return null;
+        const links = [], docs = [...papers.values()];
+        for (const page of cited) {
+          const candidates = docs.filter(d=>(!d.count || page<=d.count) && (docs.length===1 || d.pages.has(page)));
+          for (const doc of candidates) {
+            const label = (docs.length>1 ? (doc.title || '论文')+' · ' : '')+'第 '+page+' 页';
+            const target = {docId:doc.docId,page};
+            if (origin?.docId===doc.docId) target.returnPage=origin.page;
+            links.push(link(label,target,doc.docId+'-'+page));
+          }
+        }
+        if (origin) links.push(link('返回原阅读页 · 第 '+origin.page+' 页',origin,'return'));
+        if (!links.length) return null;
+        return h('nav', { 'aria-label':'论文页码', style:{display:'flex',flexWrap:'wrap',gap:'4px 12px',alignItems:'center',fontSize:'0.88em'} }, links);
+      }));
+    }
+
     async function host(method, params, modelRoute) {
       // Desktop's preload owns its IPC transport. Web uses its existing DSH login cookie.
       const transport = window.__DSH_TRANSPORT__?.fetch ?? window.fetch.bind(window);
@@ -34,40 +174,73 @@ window.__ModuleLoader__.load({
       return result.value;
     }
 
-    function translateSelection(params) {
-      const { id, title, page, text, context } = params || {};
+    const pendingTranslations = new Map();
+    async function translateSelection(params) {
+      const { id, title, page, text, context, annotation } = params || {};
       if (typeof id !== 'string' || !/^[a-f0-9]{64}$/.test(id) || !Number.isSafeInteger(page) || page < 1 ||
           typeof text !== 'string' || !text.trim()) {
         throw new Error('请在论文正文中选中要翻译的文字。');
       }
-      // The wordbook owns the translation card, model settings and vocabulary file.
-      const request = new CustomEvent('dsh-wordbook:translate-selection', {
-        cancelable: true,
-        detail: {
-          text,
-          context: typeof context === 'string' ? context.slice(0, 600) : '',
-          pageTitle: typeof title === 'string' ? title.slice(0, 200) : '',
-          pagePath: 'paper-reader://document/' + id + '#page=' + page,
-        },
+      const detail = {
+        text, context: typeof context === 'string' ? context.slice(0, 600) : '',
+        pageTitle: typeof title === 'string' ? title.slice(0, 200) : '',
+        pagePath: 'paper-reader://document/' + id + '#page=' + page,
+      };
+      if (!annotation) {
+        const request = new CustomEvent('dsh-wordbook:translate-selection', { cancelable:true, detail });
+        if (window.dispatchEvent(request)) throw new Error('使用选词翻译需要在 DSH 插件管理中安装并启用「划词翻译词库」，然后重新打开 DSH。');
+        return { accepted:true };
+      }
+      const key = id + ':' + annotation.id;
+      if (pendingTranslations.has(key)) return pendingTranslations.get(key);
+      let response;
+      const request = new CustomEvent('dsh-wordbook:translate-for-note', { cancelable:true,
+        detail:{...detail, respondWith(result) { response = result; }},
       });
-      if (window.dispatchEvent(request)) throw new Error('使用选词翻译需要在 DSH 插件管理中安装并启用「划词翻译词库」，然后重新打开 DSH。');
-      return { accepted: true };
+      if (window.dispatchEvent(request) || !response) {
+        throw new Error('自动翻译批注需要安装并启用「划词翻译词库」0.3.0 或更新版本。也可以选择「手写翻译批注」。');
+      }
+      // Finish saving to the original paper even if the user switches panels during translation.
+      const save = Promise.resolve(response).then(async result => {
+        const translated = result?.translation?.trim();
+        if (!translated) throw new Error('词库未返回译文，请重新翻译。');
+        const note = [result.phonetic?.trim(), translated].filter(Boolean).join('\n');
+        const asset = await host('saveAsset', {id, createOnly:true, asset:{
+          ...annotation, type:'annotation', style:'wavy', page, text:note,
+        }});
+        window.dispatchEvent(new CustomEvent('paper-reader:translation-saved',{detail:{docId:id,asset}}));
+        return {accepted:true};
+      });
+      pendingTranslations.set(key,save);
+      try { return await save; } finally { pendingTranslations.delete(key); }
     }
 
     async function askAgent(ctx, params, isActive) {
       const question = typeof params?.question === 'string' ? params.question.trim() : '';
       const anchor = typeof params?.anchor === 'string' ? params.anchor.trim() : '';
-      if (!question || question.length > 3200 || anchor.length > 180 || !Number.isInteger(params?.page) || params.page < 1) {
+      const selection = typeof params?.selection === 'string' ? params.selection.trim() : '';
+      const images = params?.images ?? [];
+      if (selection.length > 120000) throw new Error('单次提问的选文最多 120000 个字符，请缩短选区。');
+      if (!Array.isArray(images) || images.length > 3 || images.some(image =>
+        !Number.isSafeInteger(image?.page) || image.page < 1 || !['image/png','image/jpeg'].includes(image.mediaType) ||
+        typeof image.data !== 'string' || !image.data.length || image.data.length > 4 * Math.ceil(1024 * 1024 / 3))) {
+        throw new Error('截图数据无效，请重新框选。');
+      }
+      if (!question || question.length > 3200 || anchor.length > 180 || !validPage(params?.page) ||
+          (params.returnPage!=null && !validPage(params.returnPage))) {
         throw new Error('请填写问题并检查当前页码。');
       }
       const doc = await host('agentLocator', {id: params.id});
       if (!isActive()) throw new Error('阅读页面已切换。');
+      const origin={docId:doc.docId, page:params.returnPage ?? params.page};
       const prompt = [
         question, '',
-        '我正在阅读的论文位置：' + doc.uri,
+        '我正在阅读的论文位置：' + doc.uri + '#page=' + origin.page,
         '阅读库文档 ID：' + doc.docId,
+        ...(validPage(doc.pageCount) ? ['阅读器总页数：' + doc.pageCount] : []),
         '题名：' + doc.title + '（文件名：' + doc.filename + '）',
         '提问位置：阅读器第 ' + params.page + ' 页' + (anchor ? '，' + anchor : ''),
+        ...(selection ? ['读者选中的原文 [p.' + params.page + ']：', selection] : []),
         '',
         '请用 paper_reader_pages 按这个文档 ID 先读提问页。根据问题自行检索术语、查相邻页或回看前文，长页可继续读取。',
         ...(doc.kind === 'pdf' ? ['涉及图表、公式或扫描页时，有视觉能力的模型可用 paper_reader_page_image 查看该页或局部区域。'] : []),
@@ -76,9 +249,12 @@ window.__ModuleLoader__.load({
       ].join('\n');
       const retained = Object.values(ctx.sessions.list.getSnapshot().byId).find(s => s.retainedBy.mainView > 0);
       let sessionId = retained?.id;
-      // Remember the paper before switching away. Its page and zoom are saved by the reader.
-      try { sessionStorage.setItem('paper-reader-launch-id', doc.docId); } catch {}
       if (!sessionId) {
+        // Opening the first workspace can unmount this panel. Verify its default
+        // model before that navigation so a text-only model leaves the draft open.
+        if (images.length && await host('defaultAgentSupportsImages', {}) === false) {
+          throw new Error('智能体当前模型不支持图片。请在 DSH 对话中选择视觉模型，或切换到快速问答选择图片模型。');
+        }
         let workspace = ctx.workspaces.list.getSnapshot().items[0];
         if (!workspace) {
           const navigation = ctx.layout.beginNavigation();
@@ -88,14 +264,26 @@ window.__ModuleLoader__.load({
         }
         if (!workspace) throw new Error('请打开一个 DSH 工作区，再发送阅读问题。');
         if (!isActive()) throw new Error('阅读页面已切换。');
+        rememberLaunch(origin);
         await ctx.uiWorkspace.openWorkspace(workspace.workspaceId, id => { sessionId = id; });
       }
       const binding = sessionId && ctx.sessions.binding(sessionId);
       if (!binding) throw new Error('DSH 对话尚未就绪，请重新发送。');
       // Submit a standalone message; the user's existing composer draft stays in the composer.
-      const accepted = await binding.session.prompt([{type: 'text', text: prompt}], 'queue');
+      const parts = [{type: 'text', text: prompt}];
+      images.forEach(({page,mediaType,data}, i) => parts.push(
+        {type:'text',text:'截图 ' + (i + 1) + ' [p.' + page + ']'},
+        {type:'image',mediaType,data}
+      ));
+      const accepted = await binding.session.prompt(parts, 'queue');
+      if (!accepted.ok && images.length && /does not support image input/i.test(accepted.error?.message)) {
+        throw new Error('智能体当前模型不支持图片。请在 DSH 对话中选择视觉模型，或切换到快速问答选择图片模型。');
+      }
       if (!accepted.ok) throw new Error(accepted.error?.message || 'DSH 暂未接收这个问题。');
-      if (isActive()) ctx.layout.selectPanel(null);
+      if (isActive()) {
+        rememberLaunch(origin);
+        ctx.layout.selectPanel(null);
+      }
       return {accepted: true};
     }
 
@@ -141,28 +329,26 @@ window.__ModuleLoader__.load({
           }
         }
         document.addEventListener('fullscreenchange', fullscreenChanged);
+        const translationSaved = event => channel?.port1.postMessage({event:'translation-saved', ...event.detail});
+        window.addEventListener('paper-reader:translation-saved', translationSaved);
         const nonce = Array.from(crypto.getRandomValues(new Uint8Array(20)), x => x.toString(16).padStart(2, '0')).join('');
         function ready(event) {
           if (!frame.current || event.source !== frame.current.contentWindow ||
               event.data?.type !== 'paper-reader:ready' || event.data.handshake !== nonce || channel) return;
           channel = new MessageChannel();
-          let launchId = null;
-          try {
-            launchId = sessionStorage.getItem('paper-reader-launch-id');
-            sessionStorage.removeItem('paper-reader-launch-id');
-          } catch {}
+          let launch = takeLaunch();
           channel.port1.onmessage = async ({ data }) => {
             if (!active || !data) return;
             if (data.method === 'back') { layout.selectPanel(null); return; }
             if (!Number.isSafeInteger(data.id)) return;
             if (data.method === 'launch') {
-              channel.port1.postMessage({id:data.id,value:{docId:launchId}});
-              launchId = null;
+              channel.port1.postMessage({id:data.id,value:launch});
+              launch = null;
               return;
             }
             try {
               let value;
-              if (data.method === 'translateSelection') value = translateSelection(data.params);
+              if (data.method === 'translateSelection') value = await translateSelection(data.params);
               else if (data.method === 'readingFullscreen') value = await readingFullscreen(data.params?.enable === true);
               else if (data.method === 'askAgent') value = await askAgent(ctx, data.params, () => active);
               else if (allowedMethods.has(data.method)) {
@@ -173,7 +359,7 @@ window.__ModuleLoader__.load({
               if (active) channel.port1.postMessage({ id: data.id, error: err.message });
             }
           };
-          event.source.postMessage({ type: 'paper-reader:connected', launchId }, '*', [channel.port2]);
+          event.source.postMessage({ type: 'paper-reader:connected', launch, launchId:launch?.docId ?? null }, '*', [channel.port2]);
         }
         window.addEventListener('message', ready);
         setError('');
@@ -185,6 +371,7 @@ window.__ModuleLoader__.load({
           active = false;
           window.removeEventListener('message', ready);
           document.removeEventListener('fullscreenchange', fullscreenChanged);
+          window.removeEventListener('paper-reader:translation-saved', translationSaved);
           if (ownsFullscreen && document.fullscreenElement === document.documentElement) void document.exitFullscreen().catch(()=>{});
           coverWindow(false);
           channel?.port1.close();
@@ -212,6 +399,7 @@ window.__ModuleLoader__.load({
 
     function apply(ctx) {
       const getRoute = () => activeRoute(ctx);
+      ctx.inject(['uiConversation'], registerPaperNavigation);
       ctx.slots.inject('main', () => ctx.slots.register({ name: 'main', key: panelId },
         () => h(Panel, { ctx, layout: ctx.layout, getRoute })));
       ctx.slots.inject('sidebar.panellist', () => ctx.slots.register({

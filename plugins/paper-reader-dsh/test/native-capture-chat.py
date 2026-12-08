@@ -16,7 +16,7 @@ from email.parser import BytesParser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from PIL import Image
+from PIL import Image, ImageDraw
 from playwright.sync_api import expect
 
 
@@ -106,6 +106,7 @@ class LocalVision(BaseHTTPRequestHandler):
             pixels=list(preview.getdata()) if not hasattr(preview,"get_flattened_data") else preview.get_flattened_data()
             assert all(any(sum(abs(channel-expected) for channel,expected in zip(pixel,rgb))<55 for pixel in pixels)
                        for rgb in [(103,80,157),(50,127,128)]),"chart colors missing from crop"
+            self.server.last_prompt="\n".join(p["text"] for p in parts if p["type"]=="text")
             self.server.calls+=1
         except Exception as exc:
             self.server.failure=repr(exc)
@@ -145,7 +146,18 @@ def exercise(page,server):
     page.mouse.move(x+bounds["width"]-1,y+bounds["height"]-1,steps=12)
     page.mouse.up()
     expect(frame.locator("#capture-list .shot img")).to_be_visible()
+    expect(frame.locator("#agent-form")).to_be_visible()
+    frame.locator("#agent-question").fill("请检查截图所示的实验。")
+    frame.locator("#ask-agent").click()
+    expect(frame.locator("#agent-status")).to_contain_text("不支持图片")
+    expect(frame.locator("#capture-list .shot img")).to_be_visible()
+    frame.locator("#mode-quick").click()
     frame.locator("#ask-text").fill("图中的 $x_1$ 对应哪**两组颜色**？")
+    frame.locator("#mode-agent").click()
+    expect(frame.locator("#agent-question")).to_have_value("请检查截图所示的实验。")
+    expect(frame.locator("#capture-list .shot img")).to_be_visible()
+    frame.locator("#mode-quick").click()
+    expect(frame.locator("#ask-text")).to_have_value("图中的 $x_1$ 对应哪**两组颜色**？")
     if os.getenv("PAPER_READER_QA_CONTEXT_SCREENSHOT"):
         page.screenshot(path=os.environ["PAPER_READER_QA_CONTEXT_SCREENSHOT"])
     frame.locator("#send-question").click()
@@ -187,6 +199,55 @@ def exercise(page,server):
     expect(frame.locator("#captures-box")).to_be_hidden()
 
 
+def exercise_agent(page,server):
+    plot=Image.new("RGB",(200,80),(103,80,157))
+    ImageDraw.Draw(plot).rectangle((100,0,199,79),fill=(50,127,128))
+    buf=io.BytesIO()
+    plot.save(buf,format="PNG")
+    quote="A comparison of baselines and controls. "*105+"FINAL REFERENCE."
+    data=("![Plot](data:image/png;base64,"+base64.b64encode(buf.getvalue()).decode()+")\n\n"+
+          quote+"\fThis is a different page.").encode()
+    page.get_by_role("button",name="论文阅读",exact=True).click()
+    frame=page.frame_locator('iframe[title="论文阅读"]')
+    frame.locator("#import-file").set_input_files({"name":"Agent capture.md","mimeType":"text/markdown","buffer":data})
+    chart=frame.locator(".pr-md-figure img").first
+    expect(chart).to_be_visible()
+    chart.evaluate("im=>im.scrollIntoView({block:'center'})")
+    frame.get_by_role("button",name="框选到对话",exact=True).click()
+    bounds=chart.bounding_box()
+    x,y=bounds["x"],bounds["y"]
+    page.mouse.move(x+1,y+1)
+    page.mouse.down()
+    page.mouse.move(x+bounds["width"]-1,y+bounds["height"]-1,steps=8)
+    page.mouse.up()
+    expect(frame.locator("#capture-list .shot img")).to_be_visible()
+    frame.locator("#mode-quick").click()
+    passage=frame.locator(".pr-prose p").filter(has_text="FINAL REFERENCE")
+    passage.evaluate("""el=>{const r=document.createRange();r.selectNodeContents(el);
+        const s=getSelection();s.removeAllRanges();s.addRange(r)}""")
+    frame.locator('[data-r="ask"]').click()
+    frame.locator("#ask-text").fill("Summarize the excerpt.")
+    frame.get_by_text("本次发送内容",exact=True).click()
+    frame.locator("#preview").click()
+    expect(frame.locator("#sheet-modal .preview-text")).to_contain_text("选文 [p.1]\n"+quote)
+    frame.get_by_role("button",name="返回编辑").click()
+    frame.locator("#mode-agent").click()
+    frame.locator('[data-r="next"]').click()
+    expect(frame.locator("#agent-page")).to_have_text("第 1 页")
+    expect(frame.locator("#selection-text")).to_contain_text(quote)
+    frame.locator("#agent-question").fill("Interpret the attached plot.")
+    frame.locator("#ask-agent").click()
+    page.get_by_text("截图中包含",exact=False).last.wait_for(timeout=30000)
+    assert "提问位置：阅读器第 1 页" in server.last_prompt
+    assert quote in server.last_prompt and "截图 1 [p.1]" in server.last_prompt
+    navigation=page.get_by_role("navigation",name="论文页码")
+    navigation.get_by_role("button",name="第 1 页",exact=True).click()
+    expect(frame.locator('[data-r="page"]')).to_have_value("1")
+    frame.locator("#back-dsh").click()
+    navigation.get_by_role("button",name="返回原阅读页 · 第 2 页",exact=True).click()
+    expect(frame.locator('[data-r="page"]')).to_have_value("2")
+
+
 if __name__=="__main__":
     run=runpy.run_path(str(Path(__file__).with_name("native-startup.py")))["run"]
     with tempfile.TemporaryDirectory(prefix="reader-vision-e2e-") as tmp, ThreadingHTTPServer(("127.0.0.1",0),LocalVision) as server:
@@ -201,6 +262,8 @@ if __name__=="__main__":
         ]
         try:
             run(Path(tmp),lambda page:exercise(page,server),json.dumps(patch),{"DEEPSEEK_BASE_URL":base})
+            patch[1]["config"]["model"]="reader-test-vision"
+            run(Path(tmp)/"agent",lambda page:exercise_agent(page,server),json.dumps(patch),{"DEEPSEEK_BASE_URL":base})
         finally:
             server.shutdown()
-    print("Packaged desktop verified screenshot delivery, model switching and math layout in live, saved and reopened answers.")
+    print("Verified shared excerpts, original page numbers and image delivery in both modes, model switching and math in live and reopened answers.")

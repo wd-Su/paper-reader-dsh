@@ -75,7 +75,7 @@ def exercise(page):
     entry.click()
     frame.locator(".paper-row").filter(has_text="Second").click()
     expect(content).to_contain_text("Second.txt")
-    menu_item("翻译批注")
+    menu_item("手写翻译批注")
     expect(dialog.get_by_label("译文",exact=True)).to_be_empty()
     dialog.get_by_text("批注设置",exact=True).click()
     expect(picker).to_have_value("#af3159")

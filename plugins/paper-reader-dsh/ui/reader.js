@@ -237,7 +237,8 @@
       '<label class="pr-mark-choice">样式 <select data-r="markStyle" aria-label="标记样式"></select></label>'+
       button('evidence','将选文标记为证据','证据')+button('question','将选文标记为疑问','疑问')+button('idea','记下选文引发的想法','想法')+
       '<select data-r="moreGroups" aria-label="其他批注分类"></select>'+
-      (callbacks.onAnnotate ? button('translationMark','翻译批注','翻译批注','evidence') : '')+
+      (callbacks.onTranslateAndAnnotate ? button('autoTranslation','翻译并批注','翻译并批注','translate') : '')+
+      (callbacks.onAnnotate ? button('translationMark','手写翻译批注','手写翻译批注','evidence') : '')+
       (callbacks.onTranslate ? button('translate','翻译','翻译') : '')+button('ask','向 AI 提问所选文字','问 AI')+'</div>'+
       '<div class="pr-context-menu" role="menu" aria-label="原文操作" data-r="contextMenu" hidden></div>'+
       '<div class="pr-notice" role="status" data-r="status" hidden></div>';
@@ -342,10 +343,20 @@
     }
     listen(document,'selectionchange',selectionChanged);
     listen(ui.actions,'mousedown',event=>{if (event.target.closest('button')) event.preventDefault();});
-    if (ui.translate) listen(ui.translate,'click',run(()=>{
-      const passage=selection && layer && selectedPassage(layer,selection);
-      if (passage) return callbacks.onTranslate(passage);
-    }));
+    async function translate(value,annotate) {
+      const passage=value && layer && selectedPassage(layer,value);
+      if (!passage) return;
+      if (!annotate) return callbacks.onTranslate(passage);
+      // Mouse double-clicks and drags can include a space around the same word.
+      const raw=layer.textContent.slice(value.start,value.end);
+      const anchor={...value.anchor,start:value.start+raw.length-raw.trimStart().length,
+        end:value.start+raw.trimEnd().length};
+      status('');
+      await callbacks.onTranslateAndAnnotate(passage,{...value,anchor});
+      if (selection?.page===value.page && selection.start===value.start && selection.end===value.end) clearSelection();
+    }
+    if (ui.translate) listen(ui.translate,'click',run(()=>translate(selection,false)));
+    if (ui.autoTranslation) listen(ui.autoTranslation,'click',run(()=>translate(selection,true)));
     function annotate(value,group) {
       if (!value) return;
       clearSelection();
@@ -631,14 +642,10 @@
         b.onclick=run(()=>{closeContextMenu();return invoke();});menu.append(b);
       }
       if (value) {
-        if (callbacks.onAnnotate) {
-          item('添加批注',()=>annotate(value));
-          item('翻译批注',()=>annotateTranslation(value));
-        }
-        if (callbacks.onTranslate) item('翻译',()=>{
-          const passage=selectedPassage(layer,value);
-          if (passage) return callbacks.onTranslate(passage);
-        });
+        if (callbacks.onAnnotate) item('添加批注',()=>annotate(value));
+        if (callbacks.onTranslateAndAnnotate) item('翻译并批注',()=>translate(value,true));
+        if (callbacks.onTranslate) item('翻译',()=>translate(value,false));
+        if (callbacks.onAnnotate) item('手写翻译批注',()=>annotateTranslation(value));
         if (callbacks.onAsk) item('问 AI',()=>{clearSelection();return callbacks.onAsk(value);});
         item('复制原文',async()=>{
           // A keyboard-opened menu can own focus, so copy the snapshotted text explicitly.
@@ -1170,6 +1177,11 @@
         count=pages.length;mdFigures?.setPages(pages);
       }
       page=clamp(parseInt(input.page,10)||1,1,count);zoom=clamp(Number(input.zoom)||1,.5,3);
+      if (Number.isSafeInteger(input.launchPage) && input.launchPage>=1 && input.launchPage<=count) {
+        page=input.launchPage;
+        if (Number.isSafeInteger(input.returnPage) && input.returnPage>=1 && input.returnPage<=count && input.returnPage!==page)
+          linkHistory.push({page:input.returnPage,zoom,left:0,top:0});
+      }
       resizeWidth=ui.stage.clientWidth;
       await render();if (ticket===version) progress();
     }

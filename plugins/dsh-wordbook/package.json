@@ -1,6 +1,6 @@
 {
   "name": "@local/dsh-wordbook",
-  "version": "0.2.3",
+  "version": "0.3.0",
   "private": true,
   "type": "module",
   "description": "在 DSH 中按上下文翻译选文，把译文和来源保存到本地 JSONL 词库。",

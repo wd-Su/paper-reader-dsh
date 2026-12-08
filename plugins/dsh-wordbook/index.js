@@ -20,7 +20,7 @@ import crypto from 'node:crypto'
 export const inject = ['connection', 'llm']
 
 const PLUGIN_NAME = '@local/dsh-wordbook'
-const PLUGIN_VERSION = '0.2.3'
+const PLUGIN_VERSION = '0.3.0'
 const PAPER_PAGE = /^paper-reader:\/\/document\/[a-f0-9]{64}#page=[1-9]\d*$/
 const ROUTE_PATH = '/api/wordbook'
 const SCHEMA_NAME = 'dsh.wordbook.entry'
@@ -178,7 +178,7 @@ function buildPrompt({ text, context, pageTitle, pagePath, targetLanguage }) {
     '',
     `Rules: ${target}`,
     'Keep code identifiers, file paths, product names and variable names untranslated.',
-    'Give "phonetic" only for a single word or a short phrase (not for sentences or paragraphs); use an empty string when it does not apply.',
+    'For an English word or short phrase, include its British IPA in "phonetic". For a Chinese word or short phrase include pinyin with tone marks. Leave this field empty for sentences, paragraphs or an unknown pronunciation.',
     '"kind" classifies the selected fragment, not the page. Write "background" in Chinese.',
   )
   return lines.join('\n')
@@ -205,13 +205,20 @@ function pickString(value, fallback = '') {
   return typeof value === 'string' && value.trim() !== '' ? value.trim() : fallback
 }
 
+function needsPronunciation(entry) {
+  return !entry.phonetic && ['word', 'phrase'].includes(entry.kind) && /^(en|zh)(-|$)/i.test(entry.language)
+}
+
 function buildEntry({ input, output, route, config }) {
   const text = input.text
   const parsed = output.parsed
   const kindCandidate = pickString(parsed && parsed.kind, '').toLowerCase()
   const kind = KINDS.has(kindCandidate) ? kindCandidate : guessKind(text)
   const language = pickString(parsed && parsed.language, detectLanguage(text)).slice(0, 32)
-  const translation = pickString(parsed && parsed.translation, output.rawText)
+  const translation = parsed ? pickString(parsed.translation) : output.rawText
+  if (!translation || (!parsed && /^\s*(?:\x60\x60\x60json\b|\{)/iu.test(translation))) {
+    throw new Error('模型未返回有效译文，请重新翻译。')
+  }
   const phonetic = normalizeWhitespace(pickString(parsed && parsed.phonetic, ''))
   const targetCandidate = pickString(parsed && parsed.targetLanguage, '')
   const targetLanguage = normalizeTargetLanguage(
@@ -380,20 +387,47 @@ export function apply(ctx, rawConfig) {
     const identity = PAPER_PAGE.test(pagePath) ? [targetLanguage, text, pagePath, context] : [targetLanguage, text]
     const cacheKey = crypto.createHash('sha1').update(JSON.stringify(identity)).digest('hex')
     const cached = cache.get(cacheKey)
-    const cachedFresh = cached && Date.now() - cached.at < config.cacheMinutes * 60_000
-    if (cachedFresh && !body.force) {
+    const reuse = !body.force && cached && Date.now() - cached.at < config.cacheMinutes * 60_000
+    const includePronunciation = body.includePronunciation === true
+    if (reuse && (!includePronunciation || cached.checkedPronunciation || !needsPronunciation(cached.entry))) {
       return json({ ok: true, cached: true, entry: cached.entry, file: cached.file })
     }
 
-    const prompt = buildPrompt({ text, context, pageTitle, pagePath, targetLanguage })
     const timeout = AbortSignal.timeout(config.timeoutMs)
     const composed = signal ? AbortSignal.any([signal, timeout]) : timeout
-    const output = await callModel(prompt, composed)
-    const parsed = parseModelOutput(output.rawText)
-    const input = { text, textRaw, context, pageTitle, pagePath }
-    const entry = buildEntry({ input, output: { parsed, rawText: output.rawText }, route: output.route, config })
-    const file = await appendEntry(entry, composed)
-    cache.set(cacheKey, { at: Date.now(), entry, file })
+    let entry
+    if (reuse) {
+      entry = { ...cached.entry }
+    } else {
+      const prompt = buildPrompt({ text, context, pageTitle, pagePath, targetLanguage })
+      const output = await callModel(prompt, composed)
+      const parsed = parseModelOutput(output.rawText)
+      const input = { text, textRaw, context, pageTitle, pagePath }
+      entry = buildEntry({ input, output: { parsed, rawText: output.rawText }, route: output.route, config })
+    }
+    if (includePronunciation && needsPronunciation(entry)) {
+      const format = entry.language.toLowerCase().startsWith('zh') ? 'pinyin with tone marks' : 'British IPA in slashes'
+      const followUp = 'Give the pronunciation of the selected text in this context. Return only {"phonetic":"…"} using ' + format +
+        '. If the pronunciation is unknown, leave it empty. Input data: ' + JSON.stringify({ text, context, translation: entry.translation })
+      try {
+        const reading = await callModel(followUp, composed)
+        entry.phonetic = normalizeWhitespace(pickString(parseModelOutput(reading.rawText)?.phonetic)) || null
+      } catch (error) {
+        if (signal?.aborted) throw error
+        // A missing pronunciation should not discard a successful translation.
+      }
+    }
+    if (reuse) {
+      if (!entry.phonetic) {
+        cached.checkedPronunciation = true
+        return json({ ok: true, cached: true, entry: cached.entry, file: cached.file })
+      }
+      const clock = nowLocal()
+      entry.id = makeId(clock.stamp)
+      entry.createdAt = clock.iso
+    }
+    const file = await appendEntry(entry, signal || composed)
+    cache.set(cacheKey, { at: Date.now(), entry, file, checkedPronunciation: includePronunciation })
     if (cache.size > 200) cache.delete(cache.keys().next().value)
     return json({ ok: true, cached: false, entry, file })
   }

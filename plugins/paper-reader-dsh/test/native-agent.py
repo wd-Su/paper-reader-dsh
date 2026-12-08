@@ -5,6 +5,7 @@ import re
 import runpy
 import tempfile
 import threading
+import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -32,10 +33,13 @@ Literal `$x_i$` and a code sample:
 
 ```text
 $$literal$$
+[p.1]
 ```
 """
 PATH_EVIDENCE = "The final ratio was 0.71328."
 PATH_ANSWER = "The final ratio was 0.71328 [p.2]."
+FOLLOWUP = "Which page gave that number again?"
+FOLLOWUP_ANSWER = "The baseline is on [p.2]."
 
 
 class LocalAgent(BaseHTTPRequestHandler):
@@ -74,6 +78,8 @@ class LocalAgent(BaseHTTPRequestHandler):
             else:
                 self.server.problem = "Workspace document tool chain: " + str(results)[-800:] + "; tools=" + str(tools)
                 reply = "The workspace paper could not be read."
+        elif any(FOLLOWUP in str(m.get("content")) for m in messages if m.get("role")=="user"):
+            reply = FOLLOWUP_ANSWER
         elif not user:
             reply = "Reader test session"
         elif SECRET in history and (any(m.get("role") == "tool" for m in messages) or "tool_result" in history):
@@ -97,12 +103,13 @@ class LocalAgent(BaseHTTPRequestHandler):
         self.end_headers()
         # Model events may split a TeX command right between "\fr" and "ac".
         parts = (MATH_START, MATH_END) if reply == ANSWER else (reply,)
+        call_id = "call_"+uuid.uuid4().hex
         if official:
             def emit(kind, data):
                 self.wfile.write(("event: " + kind + "\ndata: " + json.dumps(dict(type=kind, **data)) + "\n\n").encode())
             emit("message_start", {"message":{"id":"m_reader","type":"message","role":"assistant","model":req["model"],
                 "content":[],"stop_reason":None,"usage":{"input_tokens":10,"output_tokens":0}}})
-            block = {"type":"tool_use","id":"call_reader","name":tool,"input":{}} if tool else {"type":"text","text":""}
+            block = {"type":"tool_use","id":call_id,"name":tool,"input":{}} if tool else {"type":"text","text":""}
             emit("content_block_start", {"index":0,"content_block":block})
             if tool:
                 emit("content_block_delta", {"index":0,"delta":{"type":"input_json_delta","partial_json":json.dumps(args)}})
@@ -119,7 +126,7 @@ class LocalAgent(BaseHTTPRequestHandler):
                 self.wfile.write(("data: " + json.dumps(data) + "\n\n").encode())
             chunk({"role":"assistant"})
             if tool:
-                chunk({"tool_calls":[{"index":0,"id":"call_reader","type":"function","function":{"name":tool,"arguments":json.dumps(args)}}]})
+                chunk({"tool_calls":[{"index":0,"id":call_id,"type":"function","function":{"name":tool,"arguments":json.dumps(args)}}]})
             else:
                 for part in parts:
                     chunk({"content":part})
@@ -135,7 +142,7 @@ def check_math(answer):
     expect(answer.locator('math[display="block"]')).to_have_count(3)
     expect(answer.locator(".katex-html .mfrac")).to_be_visible()
     expect(answer.locator("p code")).to_have_text("$x_i$")
-    expect(answer.get_by_text("$$literal$$", exact=True)).to_be_visible()
+    expect(answer.get_by_text("$$literal$$", exact=False).last).to_be_visible()
 
 
 def exercise(page, server):
@@ -161,11 +168,30 @@ def exercise(page, server):
         raise AssertionError((server.problem, page.locator("body").inner_text()[-1400:])) from error
     entry.click()
     expect(reader.locator("#paper-title")).to_contain_text("experiment")
+    expect(reader.locator('[data-r="page"]')).to_have_value('1')
+    reader.locator('#back-dsh').click()
+    first_nav = page.get_by_role('navigation',name='论文页码').first
+    expect(page.get_by_role('button',name='返回原阅读页 · 第 1 页')).to_have_count(2)
+    expect(first_nav.get_by_role('button',name='第 1 页',exact=True)).to_have_count(0)
+    first_nav.get_by_role('button',name='第 2 页',exact=True).click()
+    expect(reader.locator('[data-r="page"]')).to_have_value('2')
+    reader.get_by_role('button',name='返回跳转前的位置').click()
+    expect(reader.locator('[data-r="page"]')).to_have_value('1')
+    reader.locator('#back-dsh').click()
+    first_nav.get_by_role('button',name='返回原阅读页 · 第 1 页').click()
+    expect(reader.locator("#paper-title")).to_contain_text("experiment")
     reader.locator("#tab-chat").click()
     expect(reader.locator("#agent-page")).to_contain_text("1")
     reader.locator("#back-dsh").click()
     check_math(answer)
     composer = page.locator('[contenteditable="true"][role="textbox"]:visible').first
+    composer.fill(FOLLOWUP)
+    composer.press("Enter")
+    followup=page.get_by_role('navigation',name='论文页码').nth(1)
+    followup.get_by_role('button',name='第 2 页',exact=True).click()
+    expect(reader.locator('#paper-title')).to_contain_text('experiment')
+    expect(reader.locator('[data-r="page"]')).to_have_value('2')
+    reader.locator('#back-dsh').click()
     composer.fill(server.path_question)
     composer.press("Enter")
     try:
@@ -176,6 +202,20 @@ def exercise(page, server):
     page.reload()
     expect(page.get_by_text(PATH_ANSWER, exact=False).first).to_be_visible(timeout=25000)
     check_math(answer)
+    # Each persisted turn resolves its own source even after another paper was read.
+    navs=page.get_by_role('navigation',name='论文页码')
+    expect(navs).to_have_count(3)
+    navs.last.get_by_role('button',name='第 2 页',exact=True).click()
+    expect(reader.locator('#paper-title')).to_contain_text('path-test')
+    expect(reader.locator('[data-r="page"]')).to_have_value('2')
+    reader.locator('#back-dsh').click()
+    navs.first.get_by_role('button',name='第 2 页',exact=True).click()
+    expect(reader.locator('#paper-title')).to_contain_text('experiment')
+    expect(reader.locator('[data-r="page"]')).to_have_value('2')
+    reader.locator('#back-dsh').click()
+    # The source button on the original user message is available before a reply.
+    page.get_by_role('button',name='返回原阅读页 · 第 1 页').first.click()
+    expect(reader.locator('[data-r="page"]')).to_have_value('1')
 
 
 if __name__ == "__main__":

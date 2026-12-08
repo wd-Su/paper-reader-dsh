@@ -119,6 +119,11 @@ export function apply(ctx) {
     if (request.headers.get('content-type')?.split(';')[0].trim()!=='application/json') return json({error:'请求需要 JSON 格式。'},415);
     try {
       const {method,params,modelRoute}=await request.json();
+      if (method==='defaultAgentSupportsImages') {
+        const route=ctx.agentDefaultModel.currentSelection();
+        const model=route && await ctx.llm.resolveModelInfo(route.provider,route.model,request.signal);
+        return json({value:model?.inputModalities?.includes('image') ?? null});
+      }
       if (method==='imageModels') return json({value:await availableImageModels(ctx,modelRoute,request.signal)});
       const selected=Array.isArray(params?.captures) && params.captures.length ? params.imageModel ?? modelRoute : modelRoute;
       const model=['ask','preview'].includes(method) ? modelContext(ctx,selected,request.signal) : {};

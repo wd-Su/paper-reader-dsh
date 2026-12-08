@@ -16,13 +16,17 @@
         window.dispatchEvent(new Event('paper-reader:fullscreen-ended'));
         return;
       }
+      if (data?.event === 'translation-saved') {
+        window.dispatchEvent(new CustomEvent('paper-reader:translation-saved',{detail:data}));
+        return;
+      }
       const pending = waiting.get(data?.id);
       if (!pending) return;
       waiting.delete(data.id);
       if (Object.hasOwn(data, 'error')) pending.reject(new Error(data.error));
       else pending.resolve(data.value);
     };
-    connected(Object.hasOwn(event.data,'launchId') ? {docId:event.data.launchId} : null);
+    connected(event.data.launch ?? (Object.hasOwn(event.data,'launchId') ? {docId:event.data.launchId} : null));
   }
   window.addEventListener('message', receivePort);
   if (handshake && parent !== window) parent.postMessage({ type: 'paper-reader:ready', handshake }, '*');

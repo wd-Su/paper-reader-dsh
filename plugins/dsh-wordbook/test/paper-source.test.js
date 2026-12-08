@@ -5,12 +5,12 @@ import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { apply } from '../index.js'
 
-function translationRoute(config, prompts = []) {
+function translationRoute(config, prompts = [], respond = () => ({ translation: '推理', kind: 'word' })) {
   let handler
   const llm = {
     async *stream({ messages }) {
       prompts.push(messages[0].content[0].text)
-      yield { type: 'text-delta', text: JSON.stringify({ translation: '推理', kind: 'word' }) }
+      yield { type: 'text-delta', text: JSON.stringify(respond(prompts.at(-1))) }
     },
   }
   apply({
@@ -74,4 +74,26 @@ test('paper entries keep their context, cache within the source and retry storag
   const records = (await readFile(first.file, 'utf8')).trim().split('\n').map(line => JSON.parse(line))
   assert.deepEqual(records.map(r => r.context.pagePath), [page + 1, page + 2, page + 1, page + 1, '/'])
   assert.equal(await readFile(legacyFile, 'utf8'), legacy)
+})
+
+test('annotation requests fill in a missing word pronunciation and leave sentences alone', async t => {
+  const storageDir = await mkdtemp(path.join(tmpdir(), 'dsh-pronunciation-'))
+  t.after(() => rm(storageDir, { recursive: true, force: true }))
+  const prompts = []
+  const translate = translationRoute({ storageDir }, prompts, prompt => {
+    if (prompt.startsWith('Give the pronunciation')) return { phonetic: '/tʃɑːdʒ/' }
+    if (prompt.includes('a full sentence.')) return { kind: 'sentence', language: 'en', translation: '一个完整的句子。' }
+    return { kind: 'word', language: 'en', translation: '电荷' }
+  })
+  const first = await translate({ text: 'charge' })
+  assert.equal(first.entry.phonetic, null)
+  const note = await translate({ text: 'charge', includePronunciation: true })
+  assert.equal(note.entry.translation, '电荷')
+  assert.equal(note.entry.phonetic, '/tʃɑːdʒ/')
+  assert.notEqual(note.entry.id, first.entry.id)
+  assert.equal((await translate({ text: 'charge', includePronunciation: true })).entry.id, note.entry.id)
+  assert.equal(prompts.length, 2)
+  const sentence = await translate({ text: 'a full sentence.', includePronunciation: true })
+  assert.equal(sentence.entry.phonetic, null)
+  assert.equal(prompts.length, 3)
 })

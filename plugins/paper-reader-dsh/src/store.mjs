@@ -550,10 +550,11 @@ function removeUnreferencedCaptures(db,id) {
     AND NOT EXISTS (SELECT 1 FROM turns t,json_each(t.data,'$.captures') c WHERE t.doc=im.doc AND json_extract(c.value,'$.ref')=im.ref)
     AND NOT EXISTS (SELECT 1 FROM assets a,json_each(a.data,'$.captures') c WHERE a.doc=im.doc AND json_extract(c.value,'$.ref')=im.ref)`).run(id);
 }
-function writeAsset(db,{id,asset,requireExisting=false,defaultPrefs}) {
+function writeAsset(db,{id,asset,requireExisting=false,createOnly=false,defaultPrefs}) {
   docRow(db,id);
   const row = asset?.id && db.prepare('SELECT data FROM assets WHERE doc=? AND id=?').get(id,key(asset.id));
   if (requireExisting && !row) fail('这条记录已经被删除。');
+  if (createOnly && row) return JSON.parse(row.data);
   const item = normalizeAsset(groupIds(db),asset,row && JSON.parse(row.data));
   checkCaptureRefs(db,id,item.captures);
   db.prepare(assetWrite).run(id,item.id,JSON.stringify(item));

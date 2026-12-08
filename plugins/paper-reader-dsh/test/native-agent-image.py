@@ -106,6 +106,8 @@ def exercise(page, server):
     try:
         expect(page.get_by_text(answer,exact=False).first).to_be_visible(timeout=35000)
         assert server.received
+        page.get_by_role('navigation',name='论文页码').get_by_role('button',name='第 2 页',exact=True).click()
+        expect(reader.locator('[data-r="page"]')).to_have_value('2')
     except Exception as error:
         raise AssertionError((server.problem,page.locator('body').inner_text()[-1000:])) from error
 

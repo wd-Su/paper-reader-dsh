@@ -102,7 +102,7 @@ def check_ocr_selection(tab, frame):
         tab.mouse.down()
         tab.mouse.move(box["x"] + box["width"] - 1, middle, steps=10)
         tab.mouse.up()
-        frame.get_by_role("button", name="翻译批注", exact=True).click()
+        frame.get_by_role("button", name="手写翻译批注", exact=True).click()
         quote = frame.evaluate("saved.quote")
         assert "scan text" in quote, quote
         assert frame.evaluate("saved.anchor.rects") and not dialog.is_visible()
@@ -235,7 +235,7 @@ def check(browser):
     assert passage["text"] == "evidence\nNotes", passage
     assert "Reading with evidence\nNotes survive" in passage["context"] and passage["page"] == 1
     assert frame.evaluate("getSelection().toString()") == original_selection
-    frame.get_by_role("button",name="翻译批注",exact=True).click()
+    frame.get_by_role("button",name="手写翻译批注",exact=True).click()
     translation = frame.evaluate("saved")
     assert translation["quote"] == original_selection.strip() and translation["anchor"]["rects"]
     assert translation["tags"] == ["翻译"] and translation["style"] == "wavy" and "group" not in translation

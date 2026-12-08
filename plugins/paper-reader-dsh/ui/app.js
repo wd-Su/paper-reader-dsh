@@ -293,7 +293,7 @@
       await new Promise(resolve=>setTimeout(resolve,18));
     }
   }
-  async function openDocument(input,importedBytes) {
+  async function openDocument(input,importedBytes,launch) {
     const ticket=++state.epoch; rememberDraft(); rememberAgentDraft(); await flushProgress(); if(ticket!==state.epoch) return;
     await Promise.all([prefsReady,groupsReady]);
     const doc=typeof input==='string'?await rpc('get',{id:input}):input;
@@ -346,23 +346,35 @@
         onTranslate:selection=>{
           if (state.doc?.id===doc.id) return rpc('translateSelection',{...selection,id:doc.id,title:state.doc.title});
         },
+        onTranslateAndAnnotate:async (passage,selection)=>{
+          if (state.viewer!==viewer) return;
+          const {page,quote,anchor}=selection;
+          const id='translation-'+page+'-'+anchor.start+'-'+anchor.end;
+          if (noteIndex(state.doc.assets).byId.has(id)) {
+            toast('这处选文已有翻译批注。');return;
+          }
+          const {group,tags,color}=annotationDefaults('translation');
+          toast('正在翻译第 '+page+' 页的选文…');
+          await rpc('translateSelection',{...passage,id:doc.id,title:state.doc.title,
+            annotation:{id,quote,anchor,group,tags,color}});
+        },
         onBookmark:p=>wrap(()=>saveBookmark(p.page))(),
         onAsk:selection=>{
+          state.selection=selection;
+          $('opt-includeSelection').checked=true;
           setPane('chat');
-          if(state.askMode==='agent') {
-            showAgentPage(selection.page);
-            $('agent-anchor').value=selection.quote.replace(/\s+/g,' ').trim().slice(0,180);
-            focusChat();
-          } else {state.selection=selection; renderSelection(); focusChat();}
+          renderSelection();rememberDraft();focusChat();
         },
         onCapture:capture=>addCapture(doc.id,capture),
         onMarkClick:(id,ids,command)=>openMarkedAssets(ids || [id],command)
       });
       state.viewer=viewer; state.bytes=data;
       await viewer.open({id:doc.id,kind:doc.kind,data:doc.kind==='pdf'?data.slice():new TextDecoder().decode(data),title:doc.title,
-        page:doc.progress?.page||1,pageCount:doc.progress?.pageCount,zoom:doc.progress?.zoom||1,marks:doc.assets||[],images:doc.images||[]});
+        page:doc.progress?.page||1,launchPage:launch?.page,returnPage:launch?.returnPage,
+        pageCount:doc.progress?.pageCount,zoom:doc.progress?.zoom||1,marks:doc.assets||[],images:doc.images||[]});
       if(ticket!==state.epoch) return;
       state.ready=true;
+      if (launch?.page>viewer.pageCount) toast('引用页码超出原文范围，共 '+viewer.pageCount+' 页。');
       $('ask-agent').disabled=state.agentBusy;
       if(viewer.hasEmbeddedFigures || doc.indexedPageCount!==viewer.pageCount) indexDocument(doc,viewer,ticket).catch(e=>{if(ticket===state.epoch) toast('全文索引未完成：'+errorMessage(e));});
     } catch(e) {
@@ -384,8 +396,13 @@
     state.askMode=mode; const agent=mode==='agent';
     pressed('mode-agent',agent); pressed('mode-quick',!agent);
     $('agent-form').hidden=!agent; $('quick-chat').hidden=agent;
+    const materials=$('question-materials');
+    if(agent) $('agent-page').parentElement.after(materials);
+    else $('ask-form').prepend(materials);
+    renderCaptureModel();
   }
   function showAgentPage(page) {
+    page=state.selection?.page || state.captures.at(-1)?.page || page;
     if(page===state.agentPage) return;
     state.agentPage=page;
     $('agent-anchor').value='';
@@ -411,18 +428,24 @@
   }
   async function askAgent() {
     if(state.agentBusy || !state.ready || !state.doc) return;
-    const question=$('agent-question').value.trim();
+    const captures=state.captures.slice();
+    const question=$('agent-question').value.trim() || (captures.length?screenshotQuestion:'');
     if(!question) { $('agent-status').textContent='请先输入问题。'; $('agent-question').focus(); return; }
-    const doc=state.doc, ticket=state.epoch, page=state.viewer.context().page;
-    showAgentPage(page);
+    const doc=state.doc, ticket=state.epoch, returnPage=state.viewer.context().page;
+    const selection=state.selection?.quote, thread=state.thread;
+    showAgentPage(returnPage);
+    const page=state.agentPage;
     const anchor=$('agent-anchor').value.trim();
     state.agentBusy=true; $('ask-agent').disabled=true;
     $('agent-status').textContent='正在将问题发送至 DSH 对话…';
     try {
-      state.location={...doc.progress,id:doc.id,page,pageCount:state.viewer.pageCount};
+      state.location={...doc.progress,id:doc.id,page:returnPage,pageCount:state.viewer.pageCount};
       await flushProgress(true);
-      if(ticket!==state.epoch) return;
-      await rpc('askAgent',{id:doc.id,page,question,...(anchor?{anchor}:{})});
+      const images=await Promise.all(captures.map(async c=>({
+        page:c.page,mediaType:c.mimeType,data:c.data ?? (await loadCapture(doc.id,c)).split(',')[1]
+      })));
+      if(ticket!==state.epoch || thread!==state.thread) return;
+      await rpc('askAgent',{id:doc.id,page,returnPage,question,anchor,selection,images});
       if(ticket===state.epoch) $('agent-status').textContent='问题已发送，请在 DSH 对话中查看回答。';
     } catch(err) {
       if(ticket===state.epoch) $('agent-status').textContent=errorMessage(err);
@@ -882,8 +905,8 @@
     if(state.captures.length>=3) throw new Error('每次最多附 3 张截图。请先移除一张或分次提问。');
     if(c.ref && state.captures.some(item=>captureId(item)===captureId(c))) throw new Error('这张截图已在本次提问中。');
     state.captures=[...state.captures,c];
-    setPane('chat');setAskMode('quick');renderSelection();rememberDraft();focusChat();
-    $('ask-status').textContent='截图已加入本次提问，点击发送后才会交给模型。';
+    setPane('chat');renderSelection();rememberDraft();focusChat();
+    $(state.askMode==='agent'?'agent-status':'ask-status').textContent='截图已加入本次提问。';
   }
   function imageUrl(c,data) {
     if(!['image/png','image/jpeg'].includes(c.mimeType) || !data) throw new Error('截图格式无效。');
@@ -923,11 +946,17 @@
     items.forEach((c,i)=>box.append(action('查看截图 '+(i+1)+' · 第 '+c.page+' 页',()=>viewCapture(id,c,i+1,true),'capture-history')));
     return box;
   }
+  function renderCaptureModel() {
+    const agent=state.askMode==='agent';
+    $('choose-image-model').hidden=agent;
+    $('capture-model').textContent=agent?'使用 DSH 智能体的当前模型':
+      state.imageModel?'图片模型 · '+state.imageModel.model:'使用 DSH 当前模型';
+  }
   function renderCaptures() {
     const items=state.captures; $('captures-box').hidden=!items.length;
     const list=$('capture-list');list.replaceChildren(); if(!items.length) return;
     $('capture-count').textContent='('+items.length+'/3)';
-    $('capture-model').textContent=state.imageModel?'图片模型 · '+state.imageModel.model:'使用 DSH 当前模型';
+    renderCaptureModel();
     items.forEach((c,i)=>{
       const card=el('div','capture-card'), name='截图 '+(i+1)+' · 第 '+c.page+' 页';
       const open=action('',()=>viewCapture(state.doc.id,c,i+1),'shot');open.setAttribute('aria-label','查看'+name);
@@ -957,6 +986,8 @@
     modal('选择图片模型',box);
   }
   function renderSelection() {
+    if(state.doc) showAgentPage(state.viewer?.context().page || state.doc.progress?.page || 1);
+    $('agent-question').required=!state.captures.length;
     renderCaptures();
     $('selection-box').hidden=!state.selection?.quote;
     $('selection-text').textContent=state.selection ? '第 '+state.selection.page+' 页 · '+state.selection.quote : '';
@@ -1245,6 +1276,13 @@
       click(id,()=>state.viewer?.goTo(state.viewer.context().page+step));
     }
     window.addEventListener('paper-reader:fullscreen-ended',leaveReadingLayout);
+    window.addEventListener('paper-reader:translation-saved',({detail:{docId,asset}})=>{
+      if (state.doc?.id!==docId || noteIndex(state.doc.assets).byId.has(asset.id)) return;
+      state.doc.assets=[...state.doc.assets,asset];
+      state.viewer?.setMarks(state.doc.assets);
+      renderNotes();
+      toast('翻译已保存到第 '+asset.page+' 页。');
+    });
     window.addEventListener('keydown',event=>{
       if (event.key==='Escape' && layout.mode!=='normal' && !event.defaultPrevented && !document.querySelector('dialog[open]')) {
         event.preventDefault();
@@ -1271,7 +1309,7 @@
     $('asset-filter').onchange=$('asset-tag-filter').onchange=()=>{notesPage=0;renderNotes();}; click('export-menu',exportsMenu); click('manage-doc',manageDocument);
     click('new-thread',()=>{rememberDraft();state.thread=null;restoreDraft();$('ask-status').textContent='';renderChat();focusChat();});
     $('threads').onchange=()=>{rememberDraft();state.thread=$('threads').value||null;restoreDraft();$('ask-status').textContent='';renderChat();};
-    click('clear-selection',()=>{state.selection=null;renderSelection();});
+    click('clear-selection',()=>{state.selection=null;renderSelection();rememberDraft();});
     click('choose-image-model',chooseImageModel);
     click('preview',preview); click('save-prefs',async()=>{state.prefs=await rpc('setPrefs',{prefs:selectedOptions()}); toast('已保存为默认发送选项。');});
     $('ask-form').onsubmit=e=>{e.preventDefault();wrap(()=>ask())();};
@@ -1293,8 +1331,8 @@
     // is optional, including when an older desktop routes it to the host.
     const launch=initial ?? await rpc('launch').catch(()=>null);
     if(launch?.docId && state.epoch===ticket) {
-      try {await openDocument(launch.docId);}
-      catch(e) {await loadShelf(); toast('未能打开检索结果。'+errorMessage(e));}
+      try {await openDocument(launch.docId,undefined,launch);}
+      catch(e) {await loadShelf(); toast('未能打开这篇论文。'+errorMessage(e));}
     }
   }
   const prefsReady=rpc('getPrefs').then(prefs=>{state.prefs=prefs||{};paintOptions();}).catch(()=>{});

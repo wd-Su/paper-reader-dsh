@@ -135,7 +135,10 @@ def exercise(page):
         body.click(button="right",position={"x":8,"y":8})
         menu.get_by_role("menuitem",name="问 AI").click()
         expect(f.locator("#agent-question")).to_be_focused()
-        expect(f.locator("#agent-anchor")).to_have_value(sentence)
+        expect(f.locator("#selection-text")).to_contain_text(sentence)
+        f.locator("#mode-quick").click()
+        expect(f.locator("#selection-text")).to_be_visible()
+        expect(f.locator("#selection-text")).to_contain_text(sentence)
     print("Verified right-click and keyboard menus, linked and overlapping marks, cancelled deletion, comment clearing, and stored removal.")
 
 
