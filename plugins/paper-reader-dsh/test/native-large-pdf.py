@@ -166,6 +166,13 @@ def exercise(directory):
         original = export_from_menu(page, panel, "另存论文原件")
         assert digest(Path(original.path())) == checksum, "Saved original differs from the imported scan"
         print("Verified the saved page, annotation and SHA-256 of the original after a desktop restart.", flush=True)
+        annotated = export_from_menu(page, panel, "导出含笔记的 PDF")
+        with pymupdf.open(annotated.path()) as marked:
+            assert marked.page_count > PAGES
+            target = marked[TARGET - 1]
+            assert page_text(TARGET) in target.get_text()
+            assert any(NOTE in item.info["content"] for item in target.annots())
+        print("Verified the saved annotation on page thirteen of the exported PDF.", flush=True)
         exported = export_from_menu(page, panel, "备份本篇论文")
         assert exported.suggested_filename == "Large OCR.pdf.reader.backup"
         backup = directory / exported.suggested_filename
