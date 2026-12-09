@@ -15,11 +15,11 @@ export const inject=['connection','tools','llm','agentDefaultModel'];
 const assetsRoot=path.dirname(createRequire(import.meta.url).resolve('pdfjs-dist/package.json'));
 const uiRoot=new URL('../ui/',import.meta.url);
 const panelMethods=new Set([
-  'list','get','importFile','readFile','beginImport','importChunk','finishImport','progress',
+  'list','get','importFile','readFile','beginImport','importChunk','finishImport','abortImport','progress',
   'saveAsset','removeAsset','newThread','deleteThread','exportMarkdown','backup','restore',
   'getPrefs','setPrefs','getGroups','saveGroup','renameDoc','deleteDoc','searchAssets','indexPages','readPages','beginImage','saveImage','readImage'
 ]);
-const files=['index.html','style.css','reader.css','bridge.js','vendor/notes/markdown-it.js','vendor/notes/katex.js','vendor/notes/texmath.js','prose.js','pdf-figures.js','page-text.cjs','asset-tags.cjs','color-palette.js','mark-geometry.cjs','markdown-figures.js','figure-viewer.js','capture.js','position-notes.js','ink-notes.js','reader.js','app.js'];
+const files=['index.html','style.css','reader.css','bridge.js','vendor/notes/markdown-it.js','vendor/notes/katex.js','vendor/notes/texmath.js','prose.js','pdf-figures.js','page-text.cjs','pdf-range.cjs','asset-tags.cjs','color-palette.js','mark-geometry.cjs','markdown-figures.js','figure-viewer.js','capture.js','position-notes.js','ink-notes.js','reader.js','app.js'];
 async function renderPanel() {
   const [template,...sources] = await Promise.all(files.map(n=>readFile(new URL(n,uiRoot),'utf8')));
   let result=template;

@@ -16,7 +16,9 @@
   let groups=window.paperAssetTags.builtinGroups;
   let groupLabels=window.paperAssetTags.groupLabels,groupColors=window.paperAssetTags.groupColors;
   const chunkSize = 384 * 1024;
-  const maxFileSize = 100 * 1024 * 1024;
+  const textFileLimit = 100 * 1024 * 1024;
+  const eagerPdfIndexLimit = 100 * 1024 * 1024;
+  const eagerPdfPageLimit = 100000;
   // A self-contained illustration in the exported Markdown example.
   const examplePlot = 'iVBORw0KGgoAAAANSUhEUgAAAcQAAABoBAMAAACd2J0NAAAAMFBMVEXw8fUpLEFnUJ0yf4Db3OsAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAACe0yQ3AAADNUlEQVR42u2bQW7bQAxFP13txblB0BME6AWy6LG7yAUK9ARFb0Bm34RdzIw8khx7Gke1mPItYhGwAn2R5lDSFxAEQRAEQRAEwT+G3rbb5/L5812CryX49hdBP4c3KZz2unuPYKjBQ3+wucS7dverg+mQh/5gc4muCIkh0adEBojYy+GnVNY+BgBKAFLiUxLp+EcB2JMTjQng9UJPPYVq6iSLVvSwlgoEsDz2oZyMqmxUViRAfIxmSuMspwCbFcEziUIGgAwgECU/SZzV22uz6NCcAAFYSEDmZ8RmadQpn5Eo9XvJUQYBcClKy8XYk0Vpa9tDnRI1redsoU5ZhGbBTpKpHUv4cmoflRi+ihUAywWJxzMhpDBvxdqTRROw5j7KZUV01FQ7Z1RSsDGyXBic5NHAbKtfJy3mmwOmyeeJAdFmHnJz62lec3wqiwkpURqpzuxk8DGHy7oz2mr1GACQaU5cEiTTt96Vu43GdoozwYnpemjnPEESIJkyKT5UR82zTQJMs0IoyweTKMvcm8S9m48v8VfdeHmP4LEGv/uDzSW+tFqvDqZDfuwPgiAIgiAIgiAIgiDANk7GL+Xz+8bB7ZyMn+rG/bbBDZ2M963WDYOHcDKGxJD4n0jc/UNG6ncyrtbJ/K2nhc0R+3MWdTgZBzSWDdP8IG56JMkKgHfrUSFIOfT8sJBP2sQGzJ+1cbb8VdUJEElOHv2fczICc5cVGaxx+6klDyZV6nNP0Wnvx07djQYuNXfOybjuqLzsSLxnC1zx2Bjwqk34sJIz/TD5uouRG+S0xwNn65+vQPfbbdjo8sENtaFm7/TY5kyKTN2zN5y7nIxVnwHKUFJaFEBqfTxwaUrJZ8FY7ehlbKqWBUjifEa1Y1+Zug21Ovdq3mRGn5Ox2MGUAeiqM5ECrLTTF1Gsz8lYR9T5wK2zf2Z7XB513QtfczLWPViPeWy7FE2XHTtLY4+T8dDmywBgnE2r5WpMkZjh2BveJp5WM82oQIJMb1b5XDRwfE+KBSA2sIDqApLrQX1LlFmPKVdSpdL1wgzo9d7N+YvDH3XjedvgETdzMj63WjcMwskYBEEQBEEQBEEQbMYfumdbPu31ppIAAAAASUVORK5CYII=';
   const example = '# 怎样把论文读成自己的笔记\n\n这是一篇操作示例。你可以在上面练习，之后再导入自己的论文。\n\n## 先找证据\n\n阅读一个实验结论时，把作者的主张和支持它的证据分开。例如，一项方法在某个数据集上超过基线，能直接支持的是该设置下的结果。要推断它在其他场景同样有效，还需要额外的验证。\n\n选中上一段中的一句话，点“证据”，再写下你认为它支持了什么。\n\n![图 1　同一组 10 项任务的完成数](data:image/png;base64,' + examplePlot + ')\n\n图中是练习数据：在同一组 10 项任务上，基线完成 6 项，示例方法完成 8 项。点图可放大，再回到这里核对比较条件。\n\n## 再记疑问\n\n同样一句话也可以引出一个研究问题：如果实验更换了数据集、评价指标或对照方法，结论还成立吗？选中原文并标为“疑问”，回看时就能分清作者说了什么，以及你还想查什么。\n\n## 带着原文对话\n\n选中一段话后问 AI：“这段文字区分了哪两种结论？”回答旁的页码可以跳回原文。值得保留的问答可以收藏到阅读笔记，也可以与批注一起导出。\n';
@@ -119,11 +121,17 @@
     return Number.isNaN(d.getTime()) ? '' : d.toLocaleDateString('zh-CN');
   }
   function asBase64(bytes) {
+    if (typeof bytes.toBase64==='function') return bytes.toBase64();
     const parts = [];
     for(let i=0;i<bytes.length;i+=16384) parts.push(String.fromCharCode(...bytes.subarray(i,i+16384)));
     return btoa(parts.join(''));
   }
-  function fromBase64(str) { const raw = atob(str); return Uint8Array.from(raw,c=>c.charCodeAt(0)); }
+  function fromBase64(str) {
+    if (typeof Uint8Array.fromBase64==='function') return Uint8Array.fromBase64(str);
+    const raw=atob(str), result=new Uint8Array(raw.length);
+    for (let i=0;i<raw.length;i++) result[i]=raw.charCodeAt(i);
+    return result;
+  }
   function download(filename,blob) {
     const url = URL.createObjectURL(blob), a = el('a'); a.href=url; a.download=filename;
     document.body.append(a); a.click(); a.remove(); setTimeout(()=>URL.revokeObjectURL(url),60000);
@@ -131,10 +139,12 @@
   async function chooseImport(file,isExample=false) {
     if (!file || state.importing) return;
     if (!/\.(pdf|md|markdown|txt)$/i.test(file.name)) throw new Error('请选择 PDF、Markdown 或 TXT 文档。');
-    if (!file.size || file.size > maxFileSize) throw new Error('请选择 100 MiB 以内的非空文档。');
+    if (!file.size) throw new Error('所选文档为空。');
+    if (!/\.pdf$/i.test(file.name) && file.size>textFileLimit) throw new Error('Markdown 和 TXT 文档最大支持 100 MiB。');
     state.importing=true; $('hero-action').disabled=true; $('hero-extra').disabled=true;
     const button=isExample || state.docs.length?$('hero-extra'):$('hero-action'), oldLabel=button.textContent;
     button.textContent=isExample?'正在打开示例…':'正在导入…';
+    let token;
     try {
       if(file.size<=chunkSize) {
         const data=new Uint8Array(await file.arrayBuffer());
@@ -142,22 +152,35 @@
         await openDocument(doc,data);
         return;
       }
-      const {token} = await rpc('beginImport',{filename:file.name,size:file.size});
+      ({token}=await rpc('beginImport',{filename:file.name,size:file.size}));
       for(let pos=0;pos<file.size;pos+=chunkSize) {
         const bytes = new Uint8Array(await file.slice(pos,pos+chunkSize).arrayBuffer());
         await rpc('importChunk',{token,offset:pos,base64:asBase64(bytes)});
+        button.textContent='正在导入 '+Math.floor((pos+bytes.length)/file.size*100)+'%';
       }
       const doc = await rpc('finishImport',{token});
+      token=null;
       await openDocument(doc);
+    } catch (error) {
+      if (token) await rpc('abortImport',{token}).catch(()=>{});
+      throw error;
     } finally { state.importing=false; button.textContent=oldLabel; $('hero-action').disabled=false; $('hero-extra').disabled=false; }
+  }
+  async function readOriginalRange(doc,begin,end,signal) {
+    if (!Number.isSafeInteger(begin) || !Number.isSafeInteger(end) || begin<0 || begin>=end || end>doc.size)
+      throw new Error('原件读取范围无效。');
+    signal?.throwIfAborted();
+    const length=end-begin;
+    const reply=await rpc('readFile',{id:doc.id,offset:begin,length});
+    const part=fromBase64(reply.base64);
+    if (reply.size!==doc.size || part.length!==length) throw new Error('读取文档时长度不一致，请重新打开。');
+    return part;
   }
   async function fileBytes(doc,ticket) {
     const data = new Uint8Array(doc.size);
     for(let pos=0;pos<doc.size;) {
       if(ticket!==state.epoch) return null;
-      const reply=await rpc('readFile',{id:doc.id,offset:pos,length:Math.min(chunkSize,doc.size-pos)});
-      const bytes=fromBase64(reply.base64);
-      if(!bytes.length || bytes.length>doc.size-pos) throw new Error('读取文档时长度不一致，请重新打开。');
+      const bytes=await readOriginalRange(doc,pos,Math.min(doc.size,pos+chunkSize));
       data.set(bytes,pos); pos+=bytes.length;
     }
     return data;
@@ -307,11 +330,23 @@
     $('asset-filter').value='all'; $('asset-tag-filter').value=''; $('viewer').replaceChildren(empty('正在打开原文…'));
     setPane('notes'); restoreDraft(); restoreAgentDraft(); renderNotes(); renderChat();
     try {
-      const data=importedBytes ?? await fileBytes(doc,ticket); if(ticket!==state.epoch || !data) return;
+      const rangedPdf=doc.kind==='pdf' && doc.size>2*1024*1024;
+      const indexVisiblePages=()=>doc.kind==='pdf' && (doc.size>eagerPdfIndexLimit || viewer.pageCount>eagerPdfPageLimit);
+      const indexedPages=new Set();
+      const data=rangedPdf ? null : importedBytes ?? await fileBytes(doc,ticket);
+      if(ticket!==state.epoch) return;
       const viewer=window.createPaperReader($('viewer'),{
         loadPdfAsset:name=>rpc('readerAsset',{name}),
         figureCall:rpc,
         onProgress:p=>progress(doc.id,p),
+        onPageText:(page,text)=>{
+          if (!indexVisiblePages() || indexedPages.has(page) || ticket!==state.epoch) return;
+          indexedPages.add(page);
+          rpc('indexPages',{id:doc.id,pages:[{page,text:text.slice(0,32000)}]}).catch(e=>{
+            indexedPages.delete(page);
+            if (ticket===state.epoch) toast('本页索引未完成：'+errorMessage(e));
+          });
+        },
         defaultMarkStyle:state.prefs.defaultMarkStyle || 'highlight',
         groups,
         onAnnotate:(selection,preset)=>editAsset({type:'annotation',...selection},preset),
@@ -369,16 +404,19 @@
         onMarkClick:(id,ids,command)=>openMarkedAssets(ids || [id],command)
       });
       state.viewer=viewer; state.bytes=data;
-      await viewer.open({id:doc.id,kind:doc.kind,data:doc.kind==='pdf'?data.slice():new TextDecoder().decode(data),title:doc.title,
+      const source=rangedPdf ? {size:doc.size,readRange:(begin,end,signal)=>readOriginalRange(doc,begin,end,signal)}
+        : {data:doc.kind==='pdf'?data.slice():new TextDecoder().decode(data)};
+      await viewer.open({id:doc.id,kind:doc.kind,...source,title:doc.title,
         page:doc.progress?.page||1,launchPage:launch?.page,returnPage:launch?.returnPage,
         pageCount:doc.progress?.pageCount,zoom:doc.progress?.zoom||1,marks:doc.assets||[],images:doc.images||[]});
       if(ticket!==state.epoch) return;
       state.ready=true;
       if (launch?.page>viewer.pageCount) toast('引用页码超出原文范围，共 '+viewer.pageCount+' 页。');
       $('ask-agent').disabled=state.agentBusy;
-      if(viewer.hasEmbeddedFigures || doc.indexedPageCount!==viewer.pageCount) indexDocument(doc,viewer,ticket).catch(e=>{if(ticket===state.epoch) toast('全文索引未完成：'+errorMessage(e));});
+      if(!indexVisiblePages() && (viewer.hasEmbeddedFigures || doc.indexedPageCount!==viewer.pageCount)) indexDocument(doc,viewer,ticket).catch(e=>{if(ticket===state.epoch) toast('全文索引未完成：'+errorMessage(e));});
     } catch(e) {
       if(ticket!==state.epoch) return;
+      state.viewer?.destroy(); state.viewer=null; state.bytes=null;
       $('viewer').replaceChildren(empty('原文未能打开。'+errorMessage(e)),action('重新打开',()=>openDocument(doc.id),'secondary'));
       throw e;
     }
@@ -1177,19 +1215,45 @@
       if (!isOpen()) detail.textContent=description;
     }
   }
+  const jsonBackupOriginalLimit = 100 * 1024 * 1024;
+  const backupSignature = 'PaperReaderDSH/2\n';
+
+  async function originalBlob(doc, bytes) {
+    const type = doc.kind === 'pdf' ? 'application/pdf' : 'text/plain;charset=utf-8';
+    if (bytes) return new Blob([bytes], {type});
+    let offset = 0;
+    const stream = new ReadableStream({
+      async pull(controller) {
+        const end = Math.min(offset + chunkSize, doc.size);
+        const chunk = await readOriginalRange(doc, offset, end);
+        controller.enqueue(chunk);
+        offset = end;
+        if (offset === doc.size) controller.close();
+      }
+    });
+    return new Response(stream, {headers:{'Content-Type':type}}).blob();
+  }
+
   async function exportBackup() {
     const doc=state.doc, bytes=state.bytes;
-    if(!bytes) throw new Error('请等待原件载入。');
     await flushProgress();
     const backup=await rpc('backup',{id:doc.id,includeFile:false,includePages:false,includeImages:false});
     await window.paperMarkdownFigures.completeBackup(backup,rpc);
-    // The search index is rebuilt from the original when a backup is opened.
-    // Emit base64 in aligned chunks so a large original never crosses DSH IPC as one message.
+    const original=await originalBlob(doc,bytes);
     delete backup.file;
-    const parts=[JSON.stringify(backup).slice(0,-1),',"file":{"base64":"'];
-    for(let i=0;i<bytes.length;i+=chunkSize) parts.push(asBase64(bytes.subarray(i,i+chunkSize)));
-    parts.push('"}}');
-    download(doc.filename+'.reader.json',new Blob(parts,{type:'application/json'})); closeModal(); toast('已生成包含原件的阅读备份。');
+    if (doc.size > jsonBackupOriginalLimit) {
+      const manifest=new Blob([JSON.stringify(backup)]);
+      const header=backupSignature+manifest.size.toString(16).padStart(16,'0')+'\n';
+      download(doc.filename+'.reader.backup',new Blob([header,manifest,original],{type:'application/octet-stream'}));
+    } else {
+      const parts=[JSON.stringify(backup).slice(0,-1),',"file":{"base64":"'];
+      for(let i=0;i<original.size;i+=chunkSize) {
+        parts.push(asBase64(new Uint8Array(await original.slice(i,i+chunkSize).arrayBuffer())));
+      }
+      parts.push('"}}');
+      download(doc.filename+'.reader.json',new Blob(parts,{type:'application/json'}));
+    }
+    closeModal(); toast('已生成包含原件的阅读备份。');
   }
   function exportsMenu() {
     const box=el('div');
@@ -1206,13 +1270,12 @@
       ...(state.doc.kind==='pdf'?[['导出含笔记的 PDF',pdfSummary,exportAnnotatedPdf]]:[]),
       ['导出全部阅读笔记','Markdown · 批注、书签和本篇全部会话',()=>exportNotes()],
       ...(state.thread?[['导出当前会话','Markdown · 本会话的提问、回答与页码',()=>exportNotes(state.thread)]]:[]),
-      ['另存论文原件',formats[state.doc.kind]+' · 与导入文件完全相同，不含后来添加的阅读笔记',()=>{
+      ['另存论文原件',formats[state.doc.kind]+' · 与导入文件完全相同，不含后来添加的阅读笔记',async()=>{
         const {doc,bytes}=state;
-        if(!bytes) throw new Error('请等待原件载入。');
-        download(doc.filename,new Blob([bytes],{type:doc.kind==='pdf'?'application/pdf':'text/plain;charset=utf-8'}));
+        download(doc.filename,await originalBlob(doc,bytes));
         closeModal();
       }],
-      ['备份本篇论文','JSON · 包含原件，可恢复批注、问答和进度',exportBackup]
+      ['备份本篇论文','包含原件，可恢复批注、问答和进度',exportBackup]
     ]) {
       const b=action('',async()=>{b.disabled=true;try{await fn(b);}finally{b.disabled=false;}},
         fn===exportAnnotatedPdf?'primary export-option':'secondary export-option');
@@ -1222,19 +1285,45 @@
   }
   async function restoreBackup(file) {
     if(!file) return;
-    if(file.size>270*1024*1024) throw new Error('备份文件超过可恢复的大小。');
-    const backup=JSON.parse(await file.text());
-    if(backup.format!=='paper-reader-backup'||backup.version!==1||!backup.document?.id||typeof backup.file?.base64!=='string')
-      throw new Error('请选择包含原件的阅读器 JSON 备份。');
-    const original=backup.document, b64=backup.file.base64;
-    if(!Number.isSafeInteger(original.size)||original.size<1||original.size>maxFileSize||b64.length!==4*Math.ceil(original.size/3))
+    const headerSize=backupSignature.length+17;
+    const header=await file.slice(0,headerSize).text();
+    const binary=header.startsWith(backupSignature);
+    let backup, payloadOffset;
+    if (binary) {
+      const lengthField=header.slice(backupSignature.length);
+      const manifestSize=Number.parseInt(lengthField,16);
+      payloadOffset=headerSize+manifestSize;
+      if (!/^[0-9a-f]{16}\n$/.test(lengthField) || !Number.isSafeInteger(payloadOffset) || payloadOffset>=file.size)
+        throw new Error('备份文件头无效或文件不完整。');
+      backup=JSON.parse(await file.slice(headerSize,payloadOffset).text());
+    } else {
+      if(file.size>270*1024*1024) throw new Error('JSON 备份超过可恢复的大小。请选择原先导出的 .reader.backup 或 .reader.json 文件。');
+      backup=JSON.parse(await file.text());
+    }
+    if(backup?.format!=='paper-reader-backup'||backup.version!==1||!backup.document?.id)
+      throw new Error('请选择包含原件的阅读器备份。');
+    const original=backup.document, b64=backup.file?.base64;
+    if(!Number.isSafeInteger(original.size)||original.size<1 || (binary
+      ? file.size-payloadOffset!==original.size
+      : typeof b64!=='string'||b64.length!==4*Math.ceil(original.size/3)))
       throw new Error('备份原件长度无效。');
     const {token}=await rpc('beginImport',{filename:original.filename,title:original.title,size:original.size});
-    const block=chunkSize*4/3;
-    for(let pos=0;pos<b64.length;pos+=block) await rpc('importChunk',{token,offset:pos*3/4,base64:b64.slice(pos,pos+block)});
-    delete backup.file.base64;
-    await window.paperMarkdownFigures.stageBackup(backup,rpc);
-    const restored=await rpc('finishImport',{token,expectedId:original.id,backup}); await openDocument(restored); toast('已恢复论文和阅读记录。');
+    let restored;
+    try {
+      for(let pos=0;pos<original.size;pos+=chunkSize) {
+        const base64=binary
+          ? asBase64(new Uint8Array(await file.slice(payloadOffset+pos,payloadOffset+Math.min(original.size,pos+chunkSize)).arrayBuffer()))
+          : b64.slice(pos*4/3,(pos+chunkSize)*4/3);
+        await rpc('importChunk',{token,offset:pos,base64});
+      }
+      delete backup.file;
+      await window.paperMarkdownFigures.stageBackup(backup,rpc);
+      restored=await rpc('finishImport',{token,expectedId:original.id,backup});
+    } catch(error) {
+      await rpc('abortImport',{token}).catch(()=>{});
+      throw error;
+    }
+    await openDocument(restored); toast('已恢复论文和阅读记录。');
   }
   function manageDocument() {
     const doc=state.doc, box=el('form'), input=el('input'), label=el('label','field-label','在书库中显示的名称');

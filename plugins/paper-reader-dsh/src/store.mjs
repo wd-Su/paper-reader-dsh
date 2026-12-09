@@ -12,7 +12,7 @@ import { inkPng } from './ink-image.mjs';
 import { getGroups, groupIds, saveGroup, restoreGroups } from './annotation-groups.mjs';
 
 const MiB = 1024 * 1024;
-const fileLimit = 100 * MiB;
+const textLimit = 100 * MiB;
 const chunkLimit = 2 * MiB;
 const imageLimit = 12 * MiB;
 const documentImagesLimit = 48 * MiB;
@@ -46,6 +46,13 @@ CREATE TABLE IF NOT EXISTS uploads (
   token TEXT PRIMARY KEY, filename TEXT NOT NULL, title TEXT NOT NULL, size INTEGER NOT NULL, offset INTEGER NOT NULL, touched INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS chunks (
   token TEXT NOT NULL REFERENCES uploads(token) ON DELETE CASCADE, offset INTEGER NOT NULL, data BLOB NOT NULL, PRIMARY KEY(token,offset));
+CREATE TABLE IF NOT EXISTS pdf_sources (
+  token TEXT PRIMARY KEY, doc TEXT UNIQUE REFERENCES docs(id) ON DELETE CASCADE);
+CREATE TABLE IF NOT EXISTS pdf_chunks (
+  token TEXT NOT NULL REFERENCES pdf_sources(token) ON DELETE CASCADE, offset INTEGER NOT NULL, data BLOB NOT NULL, PRIMARY KEY(token,offset));
+CREATE TRIGGER IF NOT EXISTS remove_unfinished_pdf AFTER DELETE ON uploads BEGIN
+  DELETE FROM pdf_sources WHERE token=OLD.token AND doc IS NULL;
+END;
 CREATE TABLE IF NOT EXISTS image_uploads (token TEXT PRIMARY KEY REFERENCES uploads(token) ON DELETE CASCADE);
 CREATE TABLE IF NOT EXISTS doc_images (
   doc TEXT NOT NULL REFERENCES docs(id) ON DELETE CASCADE, ref TEXT NOT NULL, mime TEXT NOT NULL,
@@ -76,7 +83,7 @@ function integer(value, min, max, label) {
   if (!Number.isSafeInteger(value) || value < min || value > max) fail(label + '无效。');
   return value;
 }
-const pageNumber = n => integer(n ?? 1,1,100000,'页码');
+const pageNumber = n => integer(n ?? 1,1,Number.MAX_SAFE_INTEGER,'页码');
 function key(value) {
   if (typeof value !== 'string' || !/^[\w-]{1,96}$/.test(value)) fail('标识无效。');
   return value;
@@ -94,17 +101,24 @@ function fileInfo(filename, title) {
   if (!kind) fail('可导入 PDF、Markdown 或 UTF-8 文本。');
   return {filename:name,kind,title:string(title,32000,'标题').trim() || path.basename(name,ext) || name};
 }
-function decode(base64, limit = fileLimit) {
+function fileSize(kind,size) {
+  return kind === 'pdf' ? integer(size,1,Number.MAX_SAFE_INTEGER,'PDF 文件大小') :
+    integer(size,1,textLimit,'文本文件大小（最大 100 MiB）');
+}
+function decode(base64, limit) {
   if (typeof base64 !== 'string' || !base64.length || base64.length > 4 * Math.ceil(limit / 3) ||
       base64.length % 4 || /[^A-Za-z0-9+/=]/.test(base64)) fail('文件编码或大小无效。');
   const bytes = Buffer.from(base64,'base64');
   if (!bytes.length || bytes.length > limit || bytes.toString('base64') !== base64) fail('文件编码无效。');
   return bytes;
 }
+function verifyPdfHeader(bytes) {
+  if (bytes.subarray(0,1024).indexOf('%PDF-') < 0) fail('文件缺少 PDF 文件头。');
+}
 function inspectFile(info, bytes) {
-  integer(bytes.length,1,fileLimit,'文件大小（最大 100 MiB）');
+  fileSize(info.kind,bytes.length);
   if (info.kind === 'pdf') {
-    if (bytes.subarray(0,1024).indexOf('%PDF-') < 0) fail('文件缺少 PDF 文件头。');
+    verifyPdfHeader(bytes);
   } else {
     if (bytes.includes(0)) fail('文本文件需使用 UTF-8 编码。');
     try { new TextDecoder('utf-8',{fatal:true}).decode(bytes); }
@@ -138,11 +152,19 @@ function state(db,id) {
   return doc;
 }
 function touch(db,id) { db.prepare('UPDATE docs SET updatedAt=? WHERE id=?').run(now(),id); }
-function insertOriginal(db, info, bytes, id) {
+function insertDocument(db, info, size, id) {
   const date = now();
-  const changes = db.prepare(`INSERT OR IGNORE INTO docs (id,title,filename,kind,size,createdAt,updatedAt,progress)
-    VALUES (?,?,?,?,?,?,?,?)`).run(id,info.title,info.filename,info.kind,bytes.length,date,date,'{"page":1}').changes;
-  if (changes) db.prepare('INSERT INTO originals VALUES (?,?)').run(id,bytes);
+  return db.prepare(`INSERT OR IGNORE INTO docs (id,title,filename,kind,size,createdAt,updatedAt,progress)
+    VALUES (?,?,?,?,?,?,?,?)`).run(id,info.title,info.filename,info.kind,size,date,date,'{"page":1}').changes;
+}
+function insertOriginal(db, info, bytes, id) {
+  if (!insertDocument(db,info,bytes.length,id)) return;
+  if (info.kind === 'pdf' && bytes.length > chunkLimit) {
+    const token=randomUUID();
+    db.prepare('INSERT INTO pdf_sources VALUES (?,?)').run(token,id);
+    const put=db.prepare('INSERT INTO pdf_chunks VALUES (?,?,?)');
+    for (let offset=0;offset<bytes.length;offset+=chunkLimit) put.run(token,offset,bytes.subarray(offset,offset+chunkLimit));
+  } else db.prepare('INSERT INTO originals VALUES (?,?)').run(id,bytes);
 }
 function importBytes(db, params, bytes, expectedId) {
   const info = fileInfo(params.filename,params.title);
@@ -285,7 +307,7 @@ function snapshot(db,{id,includeFile = true,includePages = true,includeImages = 
   const document = state(db,id);
   const pages = includePages ? db.prepare('SELECT page,text FROM pages WHERE doc=? ORDER BY page').all(id) : [];
   const file = {};
-  if (includeFile) file.base64 = Buffer.from(db.prepare('SELECT data FROM originals WHERE id=?').get(id).data).toString('base64');
+  if (includeFile) file.base64 = originalBytes(db,document).toString('base64');
   const backup = {format:'paper-reader-backup',version:1,document,pages,file};
   if (document.images?.length) {
     backup.images = includeImages ? db.prepare('SELECT ref,mime,size,digest,updatedAt,data FROM doc_images WHERE doc=? ORDER BY ref').all(id)
@@ -300,7 +322,7 @@ function restore(db,{backup}) {
   const existing = db.prepare('SELECT createdAt,updatedAt,progress FROM docs WHERE id=?').get(id);
   if (backup.file?.base64 != null) {
     const info = fileInfo(doc.filename,doc.title);
-    const bytes = decode(backup.file.base64);
+    const bytes = decode(backup.file.base64,info.kind === 'pdf' ? Number.MAX_SAFE_INTEGER : textLimit);
     if (inspectFile(info,bytes) !== id || doc.size !== bytes.length || info.kind !== doc.kind) fail('备份原件校验未通过。');
     insertOriginal(db,info,bytes,id);
   } else if (!existing) fail('此备份未包含原件，请先导入与备份匹配的原论文。');
@@ -333,7 +355,7 @@ function restore(db,{backup}) {
       putTurn.run(id,thread.id,turn.id,JSON.stringify(turn));
     }
   }
-  savePages(db,id,backup.pages ?? [],100000);
+  savePages(db,id,backup.pages ?? [],Math.max(100000,doc.progress?.pageCount || 0));
   if (doc.images?.length && !Array.isArray(backup.images)) fail('备份缺少配图清单。');
   if (backup.images != null) {
     if (!Array.isArray(backup.images) || backup.images.length > 2000) fail('备份配图列表无效。');
@@ -394,20 +416,43 @@ function markdown(db,{id,threadId}) {
   return {filename:(name || '论文') + (threadId ? '-会话' : '-阅读笔记') + '.md',text:sections.join('\n\n')+'\n'};
 }
 
+function originalBytes(db,doc,offset=0,length=doc.size) {
+  const end=offset+Math.min(length,doc.size-offset);
+  if (offset===end) return Buffer.alloc(0);
+  const source=db.prepare('SELECT token FROM pdf_sources WHERE doc=?').get(doc.id);
+  if (!source) {
+    const {part}=db.prepare('SELECT substr(data,?,?) AS part FROM originals WHERE id=?').get(offset+1,end-offset,doc.id);
+    return Buffer.from(part.buffer,part.byteOffset,part.byteLength);
+  }
+  const rows=db.prepare(`SELECT offset,data FROM pdf_chunks WHERE token=?
+    AND offset >= (SELECT MAX(offset) FROM pdf_chunks WHERE token=? AND offset<=?)
+    AND offset < ? ORDER BY offset`).iterate(source.token,source.token,offset,end);
+  const bytes=Buffer.allocUnsafe(end-offset);
+  let cursor=offset;
+  for (const row of rows) {
+    if (row.offset>cursor) break;
+    const part=row.data.subarray(cursor-row.offset,end-row.offset);
+    bytes.set(part,cursor-offset);
+    cursor+=part.length;
+  }
+  if (cursor!==end) fail('论文原件的数据块不完整。');
+  return bytes;
+}
 function readRange(db,{id,offset = 0,length = 512 * 1024}) {
-  const row = docRow(db,id);
-  integer(offset,0,row.size,'读取起点');
+  const doc=db.prepare('SELECT id,size FROM docs WHERE id=?').get(key(id));
+  if (!doc) fail('书库中找不到该论文。');
+  integer(offset,0,doc.size,'读取起点');
   integer(length,1,chunkLimit,'每次读取大小（最大 2 MiB）');
-  const bytes = db.prepare('SELECT substr(data,?,?) AS part FROM originals WHERE id=?').get(offset+1,length,id).part;
-  return {base64:Buffer.from(bytes ?? []).toString('base64'),size:row.size};
+  return {base64:originalBytes(db,doc,offset,length).toString('base64'),size:doc.size};
 }
 function beginImport(db,{filename,title,size}) {
   const info = fileInfo(filename,title);
-  integer(size,1,fileLimit,'文件大小（最大 100 MiB）');
+  fileSize(info.kind,size);
   const token = randomUUID();
   const time = Date.now();
   db.prepare('DELETE FROM uploads WHERE touched<?').run(time - 24*60*60*1000);
   db.prepare('INSERT INTO uploads VALUES (?,?,?,?,0,?)').run(token,info.filename,info.title,size,time);
+  if (info.kind==='pdf') db.prepare('INSERT INTO pdf_sources VALUES (?,NULL)').run(token);
   return {token};
 }
 function getUpload(db,token) {
@@ -415,18 +460,49 @@ function getUpload(db,token) {
   if (!upload) fail('上传已过期，请重新选择文件。');
   return upload;
 }
-function importChunk(db,{token,offset,base64}) {
+function appendChunk(db,{token,offset},bytes) {
   const upload = getUpload(db,token);
-  const bytes = decode(base64,chunkLimit);
+  const pdf=!!db.prepare('SELECT 1 FROM pdf_sources WHERE token=? AND doc IS NULL').get(token);
+  const table=pdf?'pdf_chunks':'chunks';
   integer(offset,0,upload.size-1,'上传起点');
   if (offset < upload.offset) {
-    const old = db.prepare('SELECT data FROM chunks WHERE token=? AND offset=?').get(token,offset);
-    if (old && Buffer.from(old.data).equals(bytes)) return {offset:offset+bytes.length};
+    const old = db.prepare('SELECT data FROM '+table+' WHERE token=? AND offset=?').get(token,offset);
+    if (old && bytes.equals(old.data)) return pdf;
   }
   if (offset !== upload.offset || offset + bytes.length > upload.size) fail('数据块顺序或长度不正确。');
-  db.prepare('INSERT INTO chunks VALUES (?,?,?)').run(token,offset,bytes);
+  db.prepare('INSERT INTO '+table+' VALUES (?,?,?)').run(token,offset,bytes);
   db.prepare('UPDATE uploads SET offset=?,touched=? WHERE token=?').run(offset+bytes.length,Date.now(),token);
-  return {offset:offset+bytes.length};
+  return pdf;
+}
+// Each RPC opens a fresh connection. The cache skips a second pass after ordinary uploads.
+// Another host process or a restart can always reconstruct the hash from committed chunks.
+const pdfDigests=new Map();
+function newDigest() {return {offset:0,hash:createHash('sha256'),header:Buffer.alloc(1024)};}
+function addDigestPart(digest,bytes) {
+  if (digest.offset<1024) digest.header.set(bytes.subarray(0,1024-digest.offset),digest.offset);
+  digest.hash.update(bytes);
+  digest.offset+=bytes.length;
+}
+function rememberPart(token,offset,bytes) {
+  if (!pdfDigests.has(token) && offset===0) {
+    if (pdfDigests.size>=64) pdfDigests.delete(pdfDigests.keys().next().value);
+    pdfDigests.set(token,newDigest());
+  }
+  const digest=pdfDigests.get(token);
+  if (digest?.offset===offset) addDigestPart(digest,bytes);
+}
+function uploadedPdfId(db,upload) {
+  let digest=pdfDigests.get(upload.token);
+  if (digest?.offset!==upload.size) {
+    digest=newDigest();
+    for (const row of db.prepare('SELECT offset,data FROM pdf_chunks WHERE token=? ORDER BY offset').iterate(upload.token)) {
+      if (row.offset!==digest.offset) fail('论文原件的数据块不完整。');
+      addDigestPart(digest,row.data);
+    }
+    if (digest.offset!==upload.size) fail('上传未完成。');
+  }
+  verifyPdfHeader(digest.header.subarray(0,Math.min(1024,upload.size)));
+  return digest.hash.copy().digest('hex');
 }
 function uploadBytes(db,upload) {
   if (upload.offset !== upload.size) fail('上传未完成。');
@@ -440,11 +516,20 @@ function finishImport(db,{token,expectedId,backup}) {
   if (db.prepare('SELECT 1 FROM image_uploads WHERE token=?').get(token)) fail('配图需要通过图片入口保存。');
   if (backup != null && (!expectedId || backup.document?.id !== expectedId || backup.file?.base64 != null))
     fail('备份元数据与原件标识不一致。');
-  const bytes = uploadBytes(db,upload);
-  const doc = importBytes(db,upload,bytes,expectedId);
+  if (upload.offset!==upload.size) fail('上传未完成。');
+  let id;
+  if (db.prepare('SELECT 1 FROM pdf_sources WHERE token=? AND doc IS NULL').get(token)) {
+    id=uploadedPdfId(db,upload);
+    if (expectedId!==undefined && id!==key(expectedId)) fail('备份原件校验未通过。');
+    const info=fileInfo(upload.filename,upload.title);
+    if (insertDocument(db,info,upload.size,id)) db.prepare('UPDATE pdf_sources SET doc=? WHERE token=?').run(id,token);
+  } else {
+    // Text and uploads started by an older reader have the original bounded staging format.
+    id=importBytes(db,upload,uploadBytes(db,upload),expectedId).id;
+  }
   db.prepare('DELETE FROM uploads WHERE token=?').run(token);
   // Both the original and its annotations commit together when importing a backup.
-  return backup == null ? doc : restore(db,{backup});
+  return backup == null ? state(db,id) : restore(db,{backup});
 }
 
 function imageRows(db,id) {
@@ -637,7 +722,7 @@ const readers = {
   // Internal access by document ID for reading tools. No filesystem path is accepted.
   agentOriginal(db,{id}) {
     const doc=docRow(db,id);
-    return {doc,bytes:db.prepare('SELECT data FROM originals WHERE id=?').get(id).data};
+    return {doc,bytes:originalBytes(db,doc)};
   },
   pdfExportSource(db,{id}) {
     const doc=docRow(db,id);
@@ -653,20 +738,27 @@ const readers = {
         if (row) captureImages.set(capture.ref,row);
       }
     }
-    return {doc,captureImages,bytes:db.prepare('SELECT data FROM originals WHERE id=?').get(id).data};
+    return {doc,captureImages,bytes:originalBytes(db,doc)};
   },
   get:(db,{id}) => state(db,id),
   readFile:readRange,readPages,readImage,prepareCaptures,backup:snapshot,exportMarkdown:markdown,searchAssets,
   getPrefs,getGroups,
 };
 const writers = {
-  setPrefs:savePrefs,saveGroup,beginImport,importChunk,finishImport,beginImage,restore,
+  setPrefs:savePrefs,saveGroup,beginImport,finishImport,beginImage,restore,
+  abortImport(db,{token}) {
+    db.prepare('DELETE FROM uploads WHERE token=?').run(key(token));
+    return {ok:true};
+  },
   saveImage(db,{id,ref,token}) {
     if(isCaptureRef(ref)) fail('此配图引用由问答截图专用。');
     const result=writeImage(db,id,imageRef(ref),consumeImageUpload(db,token));
     touch(db,id); return result;
   },
-  importFile:(db,params) => importBytes(db,params,decode(params.base64),params.expectedId),
+  importFile(db,params) {
+    const {kind}=fileInfo(params.filename,params.title);
+    return importBytes(db,params,decode(params.base64,kind==='pdf' ? Number.MAX_SAFE_INTEGER : textLimit),params.expectedId);
+  },
   importBuffer:(db,params) => importBytes(db,params,params.bytes),
   renameDoc(db,{id,title}) {
     docRow(db,id);
@@ -719,7 +811,7 @@ const writers = {
   },
   indexPages(db,{id,pages}) { docRow(db,id); return savePages(db,id,pages); },
 };
-export const storeMethods = new Set([...Object.keys(readers),...Object.keys(writers),'importPath']);
+export const storeMethods = new Set([...Object.keys(readers),...Object.keys(writers),'importChunk','importPath']);
 
 function openLibrary(directory,busyMs) {
   const db=new DatabaseSync(path.join(directory,'library.sqlite3'));
@@ -756,29 +848,13 @@ async function useLibrary(directory,work) {
   }
 }
 
-// Open and close per operation so an application shutdown or a profile switch never
-// leaves a stale process lock. SQLite transactions arbitrate desktop/CLI callers.
-export async function storeCall(method, params = {}) {
-  if (!storeMethods.has(method)) fail('未知的阅读器操作。');
-  let localBytes;
-  if (method === 'importPath') {
-    const full = string(params.path,32768,'本地路径',true);
-    if (!path.isAbsolute(full)) fail('请使用本地原件的绝对路径。');
-    params = {...params,filename:params.filename || path.basename(full)};
-    fileInfo(params.filename,params.title);
-    const handle = await open(full,'r');
-    try {
-      const file = await handle.stat();
-      if (!file.isFile()) fail('请选择普通文档文件。');
-      integer(file.size,1,fileLimit,'文件大小（最大 100 MiB）');
-      localBytes = await handle.readFile();
-    } finally { await handle.close(); }
-  }
-  const dir = dataDir();
-  await mkdir(dir,{recursive:true,mode:0o700});
-  if (method==='searchAssets') return searchLibraryInBackground(dir,params);
-  return useLibrary(dir,db=>{
-    if (method === 'importPath') return transaction(db,() => importBytes(db,params,localBytes));
+async function writeUploadPart(dir,params,bytes) {
+  const pdf=await useLibrary(dir,db=>transaction(db,()=>appendChunk(db,params,bytes)));
+  if (pdf) rememberPart(params.token,params.offset,bytes);
+  return {offset:params.offset+bytes.length};
+}
+async function callInLibrary(dir,method,params) {
+  const result=await useLibrary(dir,db=>{
     if (Object.hasOwn(readers,method)) return transaction(db,() => readers[method](db,params),'DEFERRED');
     return transaction(db,() => {
       const result=writers[method](db,params);
@@ -786,4 +862,63 @@ export async function storeCall(method, params = {}) {
       return result;
     });
   });
+  if (method==='finishImport' || method==='abortImport') pdfDigests.delete(params.token);
+  return result;
+}
+
+// Keep each disk transaction short. Only the final transaction publishes the staged original.
+export async function importRanges(params,read,verify) {
+  const dir=dataDir();
+  await mkdir(dir,{recursive:true,mode:0o700});
+  const {token}=await callInLibrary(dir,'beginImport',params);
+  try {
+    for (let offset=0;offset<params.size;) {
+      const length=Math.min(chunkLimit,params.size-offset);
+      const part=await read(offset,length);
+      if (part.byteLength!==length) fail('论文文件已变动，请重新打开。');
+      const bytes=Buffer.from(part.buffer,part.byteOffset,part.byteLength);
+      await writeUploadPart(dir,{token,offset},bytes);
+      offset+=length;
+    }
+    await verify();
+    return await callInLibrary(dir,'finishImport',{token});
+  } catch (error) {
+    await callInLibrary(dir,'abortImport',{token});
+    throw error;
+  }
+}
+async function importPath(params) {
+  const full=string(params.path,32768,'本地路径',true);
+  if (!path.isAbsolute(full)) fail('请使用本地原件的绝对路径。');
+  const filename=params.filename || path.basename(full);
+  const handle=await open(full,'r');
+  try {
+    const file=await handle.stat({bigint:true});
+    if (!file.isFile()) fail('请选择普通文档文件。');
+    return await importRanges({filename,title:params.title,size:Number(file.size)},async (offset,length)=>{
+      const bytes=Buffer.allocUnsafe(length);
+      let used=0;
+      while (used<length) {
+        const {bytesRead}=await handle.read(bytes,used,length-used,offset+used);
+        if (!bytesRead) break;
+        used+=bytesRead;
+      }
+      return bytes.subarray(0,used);
+    },async ()=>{
+      const latest=await handle.stat({bigint:true});
+      if (file.size!==latest.size || file.mtimeNs!==latest.mtimeNs || file.ctimeNs!==latest.ctimeNs)
+        fail('论文文件已变动，请重新打开。');
+    });
+  } finally {await handle.close();}
+}
+// Open and close per operation so an application shutdown or a profile switch never
+// leaves a stale process lock. SQLite transactions arbitrate desktop/CLI callers.
+export async function storeCall(method, params = {}) {
+  if (!storeMethods.has(method)) fail('未知的阅读器操作。');
+  if (method==='importPath') return importPath(params);
+  const dir=dataDir();
+  await mkdir(dir,{recursive:true,mode:0o700});
+  if (method==='searchAssets') return searchLibraryInBackground(dir,params);
+  if (method==='importChunk') return writeUploadPart(dir,params,decode(params.base64,chunkLimit));
+  return callInLibrary(dir,method,params);
 }

@@ -89,7 +89,7 @@
     </div>
   </main>
   <input type="file" id="import-file" accept=".pdf,.md,.markdown,.txt" hidden>
-  <input type="file" id="restore-file" accept=".json,application/json" hidden>
+  <input type="file" id="restore-file" accept=".backup,.json,application/json" hidden>
   <dialog id="sheet-modal"><div class="dialog-head"><h2 id="dialog-title"></h2><button class="quiet" id="close-dialog" aria-label="关闭">关闭</button></div><div id="dialog-content"></div></dialog>
   <div id="toast" class="toast" role="status" hidden></div>
   <script src="./bridge.js" defer></script>
@@ -99,6 +99,7 @@
   <script src="./prose.js" defer></script>
   <script src="./pdf-figures.js" defer></script>
   <script src="./page-text.cjs" defer></script>
+  <script src="./pdf-range.cjs" defer></script>
   <script src="./asset-tags.cjs" defer></script>
   <script src="./color-palette.js" defer></script>
   <script src="./mark-geometry.cjs" defer></script>

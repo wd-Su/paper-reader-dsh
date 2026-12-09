@@ -8,7 +8,7 @@ const queues = new Map();
 const configured = (opts,k,defaultValue) => typeof opts[k] === 'boolean' ? opts[k] : defaultValue;
 
 function positivePage(n) {
-  if (!Number.isInteger(n) || n < 1 || n > 1000000) throw new Error('请输入有效页码。');
+  if (!Number.isSafeInteger(n) || n < 1) throw new Error('请输入有效页码。');
   return n;
 }
 

@@ -1,6 +1,7 @@
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import pagination from '../ui/page-text.cjs';
+import pdfRange from '../ui/pdf-range.cjs';
 import { storeCall } from './store.mjs';
 
 const pdfAssets = path.dirname(createRequire(import.meta.url).resolve('pdfjs-dist/package.json'));
@@ -24,15 +25,22 @@ export async function openSource(doc, bytes) {
       : pagination.textPages(raw);
     return {count:pages.length, text:page => pages[page-1]};
   }
-  const {getDocument} = await import('pdfjs-dist/legacy/build/pdf.mjs');
-  const task = getDocument({data:bytes, isEvalSupported:false, enableXfa:false, useWorkerFetch:false,
+  const pdfjs = await import('pdfjs-dist/legacy/build/pdf.mjs');
+  const options = {isEvalSupported:false, enableXfa:false, useWorkerFetch:false,
     cMapPacked:true, cMapUrl:pdfAssets+'/cmaps/',
-    standardFontDataUrl:pdfAssets+'/standard_fonts/', wasmUrl:pdfAssets+'/wasm/'});
+    standardFontDataUrl:pdfAssets+'/standard_fonts/', wasmUrl:pdfAssets+'/wasm/'};
+  const task = bytes ? pdfjs.getDocument({...options,data:bytes})
+    : pdfRange.openRangePdf(pdfjs,doc.size,async (begin,end,signal) => {
+      signal?.throwIfAborted();
+      const part = await storeCall('readFile',{id:doc.id,offset:begin,length:end-begin});
+      return Uint8Array.from(Buffer.from(part.base64,'base64'));
+    },options);
+  const guard = operation => task.guard ? task.guard(operation) : operation;
   try {
     const pdf = await task.promise;
-    return {pdf, count:pdf.numPages, close:() => task.destroy(), async text(page) {
-      const p = await pdf.getPage(page);
-      try { return pagination.plainContent(await p.getTextContent()); }
+    return {pdf, guard, count:pdf.numPages, close:() => task.destroy(), async text(page) {
+      const p = await guard(pdf.getPage(page));
+      try { return pagination.plainContent(await guard(p.getTextContent())); }
       finally { p.cleanup(); }
     }};
   } catch (error) {
@@ -42,12 +50,18 @@ export async function openSource(doc, bytes) {
   }
 }
 
+async function openLibrarySource(doc) {
+  if (doc.kind === 'pdf') return openSource(doc);
+  const {bytes} = await storeCall('agentOriginal',{id:doc.id});
+  return openSource(doc,bytes);
+}
+
 function bounded(value, min, max, label) {
   if (!Number.isSafeInteger(value) || value < min || value > max) throw new Error(label + '无效。');
   return value;
 }
 export async function agentPages({docId, page=1, limit=4, query='', offset=0}, context={}) {
-  bounded(page,1,100000,'页码');
+  bounded(page,1,Number.MAX_SAFE_INTEGER,'页码');
   bounded(limit,1,4,'返回页数（1～4）');
   bounded(offset,0,Number.MAX_SAFE_INTEGER,'页内起点');
   if (typeof query !== 'string' || query.length > 4000) throw new Error('检索词无效。');
@@ -55,8 +69,8 @@ export async function agentPages({docId, page=1, limit=4, query='', offset=0}, c
   // RegExp provides a case-insensitive match index in the original string, even
   // for Unicode characters whose lower-case form has a different length.
   const matchTerm = needle ? new RegExp(needle.replace(/[.*+?^${}()|[\]\\]/g,'\\$&'),'iu') : null;
-  const {doc,bytes} = await storeCall('agentOriginal',{id:docId});
-  const source = await openSource(doc,bytes);
+  const doc = await storeCall('documentInfo',{id:docId});
+  const source = await openLibrarySource(doc);
   try {
     if (page > source.count) throw new Error('页码超出文档范围，共 ' + source.count + ' 页。');
     const pages = [], emptyPages = [];
@@ -88,17 +102,17 @@ export async function agentPages({docId, page=1, limit=4, query='', offset=0}, c
 }
 
 export async function pageImage({docId,page,region}, signal) {
-  bounded(page,1,100000,'页码');
+  bounded(page,1,Number.MAX_SAFE_INTEGER,'页码');
   const {x,y,width,height} = region ?? {x:0,y:0,width:1,height:1};
   if (![x,y,width,height].every(Number.isFinite) || x<0 || y<0 || width<=0 || height<=0 ||
       x+width>1.000001 || y+height>1.000001) throw new Error('区域须使用页内 0～1 的归一化坐标。');
-  const {doc,bytes} = await storeCall('agentOriginal',{id:docId});
+  const doc = await storeCall('documentInfo',{id:docId});
   if (doc.kind !== 'pdf') throw new Error('按页查看图像适用于 PDF，文本论文请用 paper_reader_pages。');
   signal?.throwIfAborted();
-  const source = await openSource(doc,bytes);
+  const source = await openLibrarySource(doc);
   try {
     if (page>source.count) throw new Error('页码超出文档范围，共 ' + source.count + ' 页。');
-    const p = await source.pdf.getPage(page);
+    const p = await source.guard(source.pdf.getPage(page));
     const base = p.getViewport({scale:1});
     const scale = Math.min(1550 / Math.max(base.width*width,base.height*height), 6200 / Math.max(base.width,base.height));
     const viewport = p.getViewport({scale});
@@ -109,7 +123,7 @@ export async function pageImage({docId,page,region}, signal) {
         transform:[1,0,0,1,-viewport.width*x,-viewport.height*y],background:'#ffffff'});
       const cancel = () => render.cancel();
       signal?.addEventListener('abort',cancel,{once:true});
-      try { await render.promise; } finally { signal?.removeEventListener('abort',cancel); }
+      try { await source.guard(render.promise); } finally { signal?.removeEventListener('abort',cancel); }
       return {data:canvas.canvas.toBuffer('image/png'),name:doc.filename + ' p.' + page + '.png'};
     } finally { source.pdf.canvasFactory.destroy(canvas); p.cleanup(); }
   } finally { await source.close(); }

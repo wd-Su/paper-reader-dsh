@@ -36,7 +36,7 @@ export function captureList(value) {
 }
 
 export function captureMeta(value) {
-  if (!value || !Number.isInteger(value.page) || value.page<1 || value.page>100000 ||
+  if (!value || !Number.isSafeInteger(value.page) || value.page<1 ||
       ![value.width,value.height].every(n=>Number.isInteger(n) && n>=1 && n<=2048) ||
       !['image/png','image/jpeg'].includes(value.mimeType) ||
       !Number.isInteger(value.size) || value.size<1 || value.size>captureLimit ||

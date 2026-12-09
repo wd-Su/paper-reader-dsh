@@ -1,8 +1,8 @@
 import path from 'node:path';
 import { agentLocator } from './agent-reader.mjs';
-import { storeCall } from './store.mjs';
+import { importRanges, storeCall } from './store.mjs';
 
-const limit = 100 * 1024 * 1024;
+const textLimit = 100 * 1024 * 1024;
 const usePicker = '请在「论文阅读」中点「导入论文」选择文件。';
 
 export function workspacePaperTool(ctx) {
@@ -29,15 +29,25 @@ export function workspacePaperTool(ctx) {
       if(!/\.(?:pdf|md|markdown|txt)$/i.test(name)) throw new Error('可读取 PDF、Markdown 或 UTF-8 文本文件。');
       const info=await ctx.fs.stat(target,signal);
       if(!info || info.type!=='file') throw new Error('找不到该论文文件，请核对路径。');
-      if(info.size===0 || info.size>limit) throw new Error('请选择 100 MiB 以内的非空论文文件。');
-      const bytes=await ctx.fs.readBytes(target,signal,limit);
-
+      const pdf=/\.pdf$/i.test(name);
+      if(!Number.isSafeInteger(info.size) || info.size<1) throw new Error('请选择非空的论文文件。');
+      if(!pdf && info.size>textLimit) throw new Error('请选择 100 MiB 以内的 Markdown 或文本文件。');
       // Publish only if the checked path still points to the same file and version.
-      const fresh=await ctx.fs.resolve(requested,{cwd,signal});
-      if((root && !ctx.fs.contains(root,fresh)) || fresh.targetKey!==target.targetKey ||
-        (await ctx.fs.stat(fresh,signal))?.version!==info.version)
-        throw new Error('论文文件已变动，请重新打开。');
-      signal?.throwIfAborted();
+      async function verify() {
+        const fresh=await ctx.fs.resolve(requested,{cwd,signal});
+        if((root && !ctx.fs.contains(root,fresh)) || fresh.targetKey!==target.targetKey ||
+          (await ctx.fs.stat(fresh,signal))?.version!==info.version)
+          throw new Error('论文文件已变动，请重新打开。');
+        signal?.throwIfAborted();
+      }
+      if(pdf && typeof ctx.fs.readByteRange==='function') {
+        const doc=await importRanges({filename:name,size:info.size},
+          (offset,length)=>ctx.fs.readByteRange(target,{offset,length},signal),verify);
+        return agentLocator({id:doc.id});
+      }
+      const bytes=await ctx.fs.readBytes(target,signal,pdf?info.size:textLimit);
+      if(bytes.byteLength!==info.size) throw new Error('论文文件已变动，请重新打开。');
+      await verify();
       const doc=await storeCall('importBuffer',{filename:name,bytes:Buffer.from(bytes.buffer,bytes.byteOffset,bytes.byteLength)});
       return agentLocator({id:doc.id});
     },

@@ -2,7 +2,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, open, rm, writeFile } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
+import { DatabaseSync } from 'node:sqlite';
 import os from 'node:os';
 import path from 'node:path';
 import { storeCall } from '../src/store.mjs';
@@ -57,6 +59,18 @@ test('Markdown companion images retain their paths and bytes across chunked back
   await storeCall('restore',{backup:full});
   assert.equal((await storeCall('readImage',{id,ref})).base64,full.images[0].base64);
 });
+test('reading progress, page text and notes can use six-digit PDF page numbers',async t => {
+  await temporary(t);
+  const {id}=await storeCall('importFile',{filename:'many-pages.pdf',base64:Buffer.from('%PDF-1.7\n%%EOF').toString('base64')});
+  const page=100001;
+  await storeCall('progress',{id,page,pageCount:page});
+  await storeCall('indexPages',{id,pages:[{page,text:'Appendix'}]});
+  await storeCall('saveAsset',{id,asset:{type:'note',page,text:'Last sheet'}});
+  const restored=await storeCall('get',{id});
+  assert.equal(restored.progress.page,page);
+  assert.equal(restored.assets[0].page,page);
+  assert.equal((await storeCall('readPages',{id,page}))[0].text,'Appendix');
+});
 test('local path, chunk retries and content fingerprint identify the same immutable original',async t => {
   const dir = await temporary(t);
   const raw = Buffer.from('%PDF-1.7\nTest stream\n%%EOF');
@@ -77,6 +91,57 @@ test('local path, chunk retries and content fingerprint identify the same immuta
   assert.equal((await storeCall('list')).length,1);
   assert.equal((await storeCall('readFile',{id:doc.id,offset:4,length:5})).base64,raw.subarray(4,9).toString('base64'));
   await assert.rejects(storeCall('importFile',{filename:'x.pdf',base64:encoded('text')}),/PDF/);
+});
+test('PDF storage crosses the old size limit and reads exact ranges near the end', async t => {
+  const dir=await temporary(t);
+  const boundary=100*1024*1024, filename=path.join(dir,'large.pdf');
+  const file=await open(filename,'w');
+  try {
+    await file.write(Buffer.from('%PDF-1.7\n'));
+    await file.write(Buffer.from('cross-page\n%%EOF'),0,16,boundary-4);
+  } finally {await file.close();}
+  const {id,size}=await storeCall('importPath',{path:filename});
+  assert.equal(size,boundary+12);
+  assert.equal((await storeCall('readFile',{id,offset:boundary-4,length:15})).base64,encoded('cross-page\n%%EO'));
+  assert.equal((await storeCall('readFile',{id,offset:size-3,length:99})).base64,encoded('EOF'));
+  assert.equal((await storeCall('readFile',{id,offset:size})).base64,'');
+  await assert.rejects(storeCall('beginImport',{filename:'too-large.md',size}),/文本文件大小/);
+  const db=new DatabaseSync(path.join(process.env.PAPER_READER_HOME,'library.sqlite3'));
+  try {
+    const row=db.prepare('SELECT COUNT(*) AS n, MAX(length(data)) AS largest FROM pdf_chunks').get();
+    assert.ok(row.n>1 && row.largest<=2*1024*1024);
+    assert.equal(db.prepare('SELECT COUNT(*) AS n FROM uploads').get().n,0);
+    await storeCall('deleteDoc',{id});
+    assert.equal(db.prepare('SELECT COUNT(*) AS n FROM pdf_chunks').get().n,0);
+  } finally {db.close();}
+});
+test('staged PDFs survive a process change and discard abandoned or duplicate chunks',async t=>{
+  await temporary(t);
+  const bytes=Buffer.from('preamble %PDF-1.7\nproof\n%%EOF');
+  const id=createHash('sha256').update(bytes).digest('hex');
+  async function stage() {
+    const {token}=await storeCall('beginImport',{filename:'staged.pdf',size:bytes.length});
+    for (let offset=0;offset<bytes.length;offset+=3)
+      await storeCall('importChunk',{token,offset,base64:bytes.subarray(offset,offset+3).toString('base64')});
+    return token;
+  }
+  const token=await stage();
+  const mod=new URL('../src/store.mjs',import.meta.url).href;
+  const script="const {storeCall}=await import(process.argv[1]);await storeCall('finishImport',{token:process.argv[2],expectedId:process.argv[3]});";
+  await run(process.execPath,['--input-type=module','-e',script,mod,token,id]);
+  const dup=await stage();
+  const saved=await storeCall('finishImport',{token:dup});
+  assert.equal(saved.id,id);
+  const abort=await stage();
+  await storeCall('abortImport',{token:abort});
+  await storeCall('abortImport',{token});
+  assert.equal((await storeCall('backup',{id})).file.base64,bytes.toString('base64'));
+  assert.equal((await storeCall('readFile',{id,offset:1,length:14})).base64,bytes.subarray(1,15).toString('base64'));
+  const db=new DatabaseSync(path.join(process.env.PAPER_READER_HOME,'library.sqlite3'));
+  try {
+    assert.equal(db.prepare('SELECT COUNT(*) AS n FROM pdf_sources').get().n,1);
+    assert.equal(db.prepare('SELECT COUNT(*) AS n FROM pdf_chunks').get().n,Math.ceil(bytes.length/3));
+  } finally {db.close();}
 });
 test('library rename survives backup and deletion removes only the managed copy and all child rows', async t => {
   const dir=await temporary(t);

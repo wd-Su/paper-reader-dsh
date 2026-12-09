@@ -6,7 +6,7 @@ window.__ModuleLoader__.load({
     const panelId = 'paper-reader';
     const modelMethods = new Set(['preview', 'ask', 'imageModels']);
     const allowedMethods = new Set([
-      'list', 'get', 'readFile', 'importFile', 'beginImport', 'importChunk', 'finishImport', 'progress',
+      'list', 'get', 'readFile', 'importFile', 'beginImport', 'importChunk', 'finishImport', 'abortImport', 'progress',
       'saveAsset', 'removeAsset', 'newThread', 'deleteThread', 'exportMarkdown', 'backup', 'restore',
       'getPrefs','setPrefs','getGroups','saveGroup','renameDoc','deleteDoc','searchAssets', 'indexPages', 'readPages', 'readerAsset',
       'beginImage','saveImage','readImage', 'beginPdfExport','readPdfExport','finishPdfExport', ...modelMethods

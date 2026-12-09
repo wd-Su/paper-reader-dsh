@@ -301,7 +301,7 @@
       if (s?.anchorNode && ui.sheet.contains(s.anchorNode)) s.removeAllRanges();
     }
     function refreshControls() {
-      ui.page.value=String(page);ui.total.textContent=String(count);
+      ui.page.value=String(page);ui.page.size=String(count).length;ui.total.textContent=String(count);
       ui.figures.hidden=doc?.kind==='text';ui.figures.disabled=!pageReady || !figureViewer;
       ui.capture.hidden=!capture;ui.capture.disabled=!pageReady;
       ui.sticky.parentElement.hidden=!positionNotes && !inkNotes;
@@ -375,18 +375,24 @@
     if (ui.translationMark) listen(ui.translationMark,'click',run(()=>annotateTranslation(selection)));
     listen(ui.ask,'click',run(()=>{if (selection) {const value=selection;clearSelection();return callbacks.onAsk?.(value);}}));
 
+    function guardRead(operation) {
+      return loading?.guard ? loading.guard(operation) : operation;
+    }
+    function cacheText(cache,number,text) {
+      if (cache.size>=120 && !cache.has(number)) cache.delete(cache.keys().next().value);
+      cache.set(number,text);
+    }
     async function pageText(number) {
       if (!Number.isInteger(number) || number<1 || number>count || !doc) return '';
       if (doc.kind!=='pdf') return pages[number-1];
       if (pageCache.has(number)) return pageCache.get(number);
       const source = pdf, cache=pageCache;
-      const text = await (async()=>{
+      const text = await guardRead((async()=>{
         const p=await source.getPage(number);
         const content=p===activePage && activeContent ? activeContent : await p.getTextContent();
         return plainContent(content);
-      })();
-      if (cache.size>=120) cache.delete(cache.keys().next().value);
-      cache.set(number,text);return text;
+      })());
+      cacheText(cache,number,text);return text;
     }
     function paintedRange(mark,pageBox) {
       const a=mark.anchor || mark;
@@ -858,7 +864,10 @@
       const bounds=ui.sheet.getBoundingClientRect();
       ui.stage.scrollBy(bounds.left+bounds.width*anchor.u-anchor.x,bounds.top+bounds.height*anchor.v-anchor.y);
     }
-    async function render(resetScroll=true,anchor=null) {
+    function render(resetScroll=true,anchor=null) {
+      return guardRead(renderPage(resetScroll,anchor));
+    }
+    async function renderPage(resetScroll,anchor) {
       cancelRender();const ticket=renderVersion;clearSelection();
       refreshControls();status('');activePage=activeContent=activeViewport=layer=overlay=null;visibleFigures=[];pointerStart=null;
       if (resetScroll) ui.stage.scrollTo(0,0);
@@ -890,7 +899,8 @@
           try {
             const content=await pdfPage.getTextContent();
             if (ticket!==renderVersion) return;
-            activeContent=content;currentText=plainContent(content);pageCache.set(page,currentText);
+            activeContent=content;currentText=plainContent(content);cacheText(pageCache,page,currentText);
+            callbacks.onPageText?.(page,currentText);
             if (currentText) {
               textTask=new lib.TextLayer({textContentSource:content,container:currentLayer,viewport});
               await textTask.render();
@@ -1159,11 +1169,20 @@
         if (!callbacks.loadPdfAsset) throw new Error('未连接本机 PDF 组件。');
         lib=await pdfLibrary(callbacks.loadPdfAsset);
         if (ticket!==version) return;
-        loading=lib.getDocument({data:bytes(input.data),useWorkerFetch:false,cMapPacked:true,
-          BinaryDataFactory:binaryFactory(callbacks.loadPdfAsset),useSystemFonts:true,isEvalSupported:false,enableXfa:false});
+        const options={useWorkerFetch:false,cMapPacked:true,
+          BinaryDataFactory:binaryFactory(callbacks.loadPdfAsset),useSystemFonts:true,isEvalSupported:false,enableXfa:false};
+        loading=input.readRange
+          ? window.paperPdfRange.openRangePdf(lib,input.size,input.readRange,options)
+          : lib.getDocument({...options,data:bytes(input.data)});
         let nextDocument;
         try {nextDocument=await loading.promise;}
-        catch(error) {if (ticket!==version) return;throw new Error(error.name==='PasswordException'?'这是需要密码的 PDF。请导入已解锁的本地副本。':'无法打开 PDF：'+error.message);}
+        catch(error) {
+          if (ticket!==version) return;
+          if (error.name==='PasswordException') throw new Error('这是需要密码的 PDF。请导入已解锁的本地副本。');
+          if (/array buffer allocation|invalid typed array length|out of memory/i.test(error.message))
+            throw new Error('当前 PDF 引擎无法为这份文件分配足够的连续内存。可以关闭其他文档后重试，或将 PDF 按章节拆分。');
+          throw new Error('无法打开 PDF：'+error.message);
+        }
         if (ticket!==version) return;
         pdf=nextDocument;
         count=pdf.numPages;

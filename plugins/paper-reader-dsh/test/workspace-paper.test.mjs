@@ -5,6 +5,7 @@ import path from 'node:path';
 import { tmpdir } from 'node:os';
 import { workspacePaperTool } from '../src/workspace-paper.mjs';
 import { agentPages } from '../src/agent-reader.mjs';
+import { storeCall } from '../src/store.mjs';
 
 test('imports stable papers from workspace or full disk paths, and honors native provider denials', async t => {
   const tmp=await mkdtemp(path.join(tmpdir(),'reader-workspace-path-'));
@@ -41,4 +42,23 @@ test('imports stable papers from workspace or full disk paths, and honors native
   assert.equal(reads,3);
   provider.readBytes=async()=>{throw new Error('FS_ACCESS_DENIED');};
   await assert.rejects(open(file),/FS_ACCESS_DENIED/);
+  const pdf=path.join(subdir,'本地论文.pdf');
+  const bytes=Buffer.alloc(2*1024*1024+16);
+  bytes.write('%PDF-1.7');
+  await writeFile(pdf,bytes);
+  let ranges=0,denySecond=true;
+  provider.readByteRange=async (target,{offset,length},signal)=>{
+    assert.equal(target.targetKey,await realpath(pdf));
+    assert.equal(signal,exec.signal);
+    assert.ok(length<=2*1024*1024);
+    ranges++;
+    if (offset && denySecond) throw new Error('FS_ACCESS_DENIED');
+    return bytes.subarray(offset,offset+length);
+  };
+  await assert.rejects(open(pdf),/FS_ACCESS_DENIED/);
+  assert.equal((await storeCall('list')).some(doc=>doc.kind==='pdf'),false);
+  denySecond=false;
+  const pdfDoc=await open(pdf);
+  assert.equal(pdfDoc.filename,'本地论文.pdf');
+  assert.equal(ranges,4);
 });
