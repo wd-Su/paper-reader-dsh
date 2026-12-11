@@ -7,11 +7,12 @@ import base64
 import html
 import io
 import os
+import re
 from pathlib import Path
 
 import pymupdf
 from PIL import Image
-from playwright.sync_api import sync_playwright
+from playwright.sync_api import expect, sync_playwright
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -55,7 +56,8 @@ def pdf_fixture():
                 scanned.insert_text((42, y), text, fontsize=14, render_mode=3)
             scanned.insert_image((260, 95, 360, 170), stream=photo.getvalue())
             scanned.insert_text((274, 118), "Photo label", fontsize=10)
-    document.set_toc([[1, "Introduction", 1], [1, "Method", 2], [1, "Scanned figure", 3]])
+    document.set_toc([[1, "Introduction", 1], [2, "Method", 2], [3, "Scanned figure", 3],
+                      [1, "References", 4], [2, "Tables", 5], [1, "Appendices", -1], [2, "Glossary", 5]])
     raw = document.tobytes()
     document.close()
     return base64.b64encode(raw).decode()
@@ -163,6 +165,47 @@ def check_wheel(page, frame):
     settled("100%")
     stage.evaluate("el=>el.scrollTo(0,0)")
     session.detach()
+
+
+def check_outline(frame):
+    directory = frame.locator('[data-r="outline"]')
+    panel = frame.locator('[data-r="outlineList"]')
+    number = frame.locator('[data-r="page"]')
+
+    def toggle(title):
+        return panel.get_by_role("button", name=re.compile(title)).and_(panel.locator("button[aria-expanded]"))
+
+    def chapter(title):
+        return panel.get_by_role("button", name=title, exact=True)
+
+    directory.click()
+    expect(toggle("Introduction")).to_have_attribute("aria-expanded", "false")
+    expect(chapter("Method")).to_be_hidden()
+    expect(chapter("References")).to_be_visible()
+    expect(chapter("Tables")).to_be_hidden()
+    toggle("Introduction").press("Enter")
+    expect(toggle("Method")).to_have_attribute("aria-expanded", "false")
+    expect(chapter("Scanned figure")).to_be_hidden()
+    toggle("Method").click()
+    toggle("References").click()
+    expect(chapter("Tables")).to_be_visible()
+    toggle("Introduction").press("Space")
+    expect(chapter("Scanned figure")).to_be_hidden()
+    expect(chapter("Tables")).to_be_visible()
+    expect(number).to_have_value("1")
+    directory.click()
+    directory.click()
+    expect(toggle("Introduction")).to_have_attribute("aria-expanded", "false")
+    expect(chapter("Tables")).to_be_visible()
+    toggle("Introduction").click()
+    expect(chapter("Scanned figure")).to_be_visible()
+    chapter("Method").click()
+    expect(number).to_have_value("2")
+    expect(panel).to_be_hidden()
+    directory.click()
+    chapter("Scanned figure").click()
+    expect(number).to_have_value("3")
+    expect(panel).to_be_hidden()
 
 
 def check(browser):
@@ -295,14 +338,19 @@ def check(browser):
     assert frame.evaluate("v.focusMark('q1')")
     frame.locator('[data-r="bookmark"]').click()
     assert frame.evaluate("bookmark.page") == 1
-    frame.locator('[data-r="outline"]').click()
-    frame.get_by_role("button", name="Scanned figure").click()
+    check_outline(frame)
     frame.get_by_text("此页没有可选文字", exact=False).wait_for()
     frame.wait_for_function("""() => {const c=document.querySelector('.pr-canvas');
       const rgba=c.getContext('2d').getImageData(c.width*.3,c.height*.3,1,1).data;
       return rgba[0]===35 && rgba[1]===101 && rgba[2]===196;}""")
     assert "wasm/openjpeg.wasm" in requested
     assert any(name.startswith("cmaps/") for name in requested)
+    # This parent is a bookmark folder with no target page of its own.
+    frame.locator('[data-r="outline"]').click()
+    panel = frame.locator('[data-r="outlineList"]')
+    panel.get_by_text("Appendices", exact=True).click()
+    expect(panel.get_by_role("button", name="Glossary", exact=True)).to_be_visible()
+    expect(frame.locator('[data-r="page"]')).to_have_value("3")
     frame.locator('[data-r="search"]').click()
     frame.locator('[data-r="query"]').fill("observation")
     frame.locator('[data-r="query"]').press("Enter")
@@ -311,6 +359,10 @@ def check(browser):
     frame.evaluate("x=>v.open({kind:'pdf',data:x,marks:[{...saved,id:'q1'}]})", data)
     assert frame.evaluate("v.focusMark('q1')")
     check_ocr_selection(p, frame)
+    # Underlined headings, skipped levels and page breaks still form one outline.
+    frame.evaluate("data=>v.open({kind:'markdown',data})",
+                   "Introduction\n============\f### Method\f##### Scanned figure\f# References\f## Tables")
+    check_outline(frame)
     frame.evaluate("v.open({kind:'markdown',data:'# 论文题目\\n\\n正文证据和疑问。\\n\\n## 实验\\n方法细节 $x^2$。'})")
     assert frame.locator(".pr-prose h1").inner_text() == "论文题目"
     assert frame.locator(".pr-prose math").count() == 1

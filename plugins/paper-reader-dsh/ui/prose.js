@@ -42,6 +42,15 @@
   window.paperProse = {
     render(source) { return md.render(String(source)); },
     renderPaper(source,paperImage,references) { return md.render(String(source),{paperImage,references}); },
+    headings(source) {
+      const tokens=[], headings=[];
+      md.block.parse(source,md,{},tokens);
+      for (let i=0;i<tokens.length;i++) {
+        if (tokens[i].type==='heading_open')
+          headings.push({level:Number(tokens[i].tag.slice(1)),title:tokens[i+1].content});
+      }
+      return headings;
+    },
     references(source) {
       const env={};
       if (/^ {0,3}\[[^\n\]]+\]:/m.test(source)) md.block.parse(source,md,env,[]);

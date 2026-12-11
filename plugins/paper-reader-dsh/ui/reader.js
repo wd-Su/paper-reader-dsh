@@ -228,7 +228,7 @@
       '<label class="pr-page-field"><span class="pr-sr">当前页码</span><input data-r="page" inputmode="numeric" type="text" value="1" aria-label="当前页码"></label><span class="pr-total">/ <span data-r="total">1</span></span>'+
       button('next','下一页')+'</div><div class="pr-tgroup">'+button('less','缩小')+button('fit','适合宽度','100%')+button('more','放大')+'</div>'+
       button('bookmark','添加本页书签','书签')+'</div>'+
-      '<div class="pr-drawer" data-r="outlineBox" hidden><div class="pr-outline" data-r="outlineList" aria-label="章节"></div></div>'+
+      '<div class="pr-drawer" data-r="outlineBox" hidden><nav class="pr-outline" data-r="outlineList" aria-label="章节"></nav></div>'+
       '<div class="pr-search" data-r="searchBox" role="search" hidden><input data-r="query" placeholder="查找全文…" aria-label="全文检索关键词" type="search" maxlength="180"><button type="button" data-r="find">查找</button><button type="button" data-r="hitPrev" aria-label="上一个匹配">‹</button><button type="button" data-r="hitNext" aria-label="下一个匹配">›</button><span data-r="matches" role="status"></span></div>'+
       '<div class="pr-capture-bar" data-r="captureBar" hidden><span data-r="captureNotice" role="status"></span><button type="button">取消框选</button></div>'+
       '<div class="pr-capture-bar" data-r="placeBar" hidden><span data-r="placeNotice" role="status"></span><button type="button">取消放置</button></div>'+
@@ -263,7 +263,7 @@
     }
     setDefaultMarkStyle(callbacks.defaultMarkStyle);
     let doc = null, pdf = null, lib = null, loading = null, renderTask = null, textTask = null;
-    let page=1, count=0, zoom=1, pages=[], outline=null, currentText='', layer=null, overlay=null;
+    let page=1, count=0, zoom=1, pages=[], outlineReady=null, currentText='', layer=null, overlay=null;
     const marksByPage=new Map(), emptyMarks=[];
     function indexMarks(value) {
       marksByPage.clear();
@@ -302,6 +302,7 @@
     }
     function refreshControls() {
       ui.page.value=String(page);ui.page.size=String(count).length;ui.total.textContent=String(count);
+      ui.outline.disabled=!count;
       ui.figures.hidden=doc?.kind==='text';ui.figures.disabled=!pageReady || !figureViewer;
       ui.capture.hidden=!capture;ui.capture.disabled=!pageReady;
       ui.sticky.parentElement.hidden=!positionNotes && !inkNotes;
@@ -993,28 +994,60 @@
       if (event.key==='ArrowRight' && page<count) {event.preventDefault();return goTo(page+1);}
     }));
     async function getOutline() {
-      if (outline) return outline;
-      if (doc.kind==='pdf') {
-        const source=pdf;
-        const items=await source.getOutline() || [];
-        const entries=[];
-        const flattened=items.map(x=>({item:x,depth:0})).reverse();
-        while (flattened.length && entries.length<2500) {
-          const {item,depth}=flattened.pop();
-          if (item.dest) entries.push({title:item.title,dest:item.dest,depth});
-          for (let i=item.items.length-1;i>=0;i--) flattened.push({item:item.items[i],depth:depth+1});
-        }
-        return entries;
-      }
-      const entries=[];
-      if (doc.kind==='markdown') pages.forEach((text,i)=>{
-        let code=false;for (const line of text.split('\n')) {
-          if (/^\s*```/.test(line)) {code=!code;continue;}
-          const m=!code && /^(#{1,6})\s+(.+)/.exec(line);
-          if (m) entries.push({title:m[2],page:i+1,depth:m[1].length-1});
+      if (doc.kind==='pdf') return await pdf.getOutline() || [];
+      const roots=[], ancestors=[];
+      if (doc.kind==='markdown') pages.forEach((text,index)=>{
+        const headings=window.paperProse?.headings ? window.paperProse.headings(text) : fallbackHeadings(text);
+        for (const [headingIndex,{level,title}] of headings.entries()) {
+          while (ancestors.length && ancestors.at(-1).level>=level) ancestors.pop();
+          const entry={title,level,page:index+1,headingIndex,items:[]};
+          (ancestors.at(-1)?.items ?? roots).push(entry);
+          ancestors.push(entry);
         }
       });
-      return entries;
+      return roots;
+    }
+    function fallbackHeadings(text) {
+      const headings=[];
+      let code=false;
+      for (const line of text.split('\n')) {
+        if (/^\s*```/.test(line)) {code=!code;continue;}
+        const match=!code && /^(#{1,6})\s+(.+)/.exec(line);
+        if (match) headings.push({level:match[1].length,title:match[2]});
+      }
+      return headings;
+    }
+    function appendOutlineItems(list,items) {
+      for (const item of items) {
+        const title=item.title?.trim() || '未命名章节';
+        const canJump=Boolean(item.page || item.dest);
+        const li=el('li'), row=el('div','pr-outline-row');
+        li.append(row);list.append(li);
+        if (item.items?.length) {
+          const children=el('ul'), toggle=el('button','pr-outline-toggle');
+          toggle.type='button';
+          children.hidden=true;
+          row.append(toggle);li.append(children);
+          if (!canJump) toggle.append(document.createTextNode(title));
+          const setLabel=()=>{
+            toggle.setAttribute('aria-expanded',String(!children.hidden));
+            toggle.title=(children.hidden?'展开':'折叠')+'「'+title+'」';
+            toggle.setAttribute('aria-label',toggle.title);
+          };
+          setLabel();
+          toggle.onclick=()=>{
+            if (!children.hasChildNodes()) appendOutlineItems(children,item.items);
+            children.hidden=!children.hidden;
+            setLabel();
+          };
+        }
+        if (canJump) {
+          const jump=el('button','pr-outline-title',title);
+          jump.type='button';jump.onclick=run(()=>navigateSection(item));row.append(jump);
+        } else if (!item.items?.length) {
+          row.append(el('span','pr-outline-title',title));
+        }
+      }
     }
     async function navigateSection(item) {
       const ticket=version, nav=++linkNavigation, sourceRender=renderVersion;
@@ -1031,7 +1064,7 @@
       await goTo(target);
       if (ticket!==version || nav!==linkNavigation || page!==target || !pageReady) return;
       if (item.page && doc.kind==='markdown') {
-        const h=[...layer.querySelectorAll('h1,h2,h3,h4,h5,h6')].find(n=>n.textContent===item.title.replace(/\*\*|`/g,''));
+        const h=layer.querySelectorAll('h1,h2,h3,h4,h5,h6')[item.headingIndex];
         h?.scrollIntoView({block:'nearest'});
       } else if (activeViewport && destination) {
         const [,mode,a,b,c,d]=destination;
@@ -1085,13 +1118,19 @@
     listen(ui.outline,'click',run(async()=>{
       if (!doc) return;
       const open=ui.outlineBox.hidden;closePanels();if (!open) return;
-      ui.outlineBox.hidden=false;ui.outline.setAttribute('aria-expanded','true');ui.outlineList.textContent='正在读取目录…';
-      const ticket=version, entries=await getOutline();if (ticket!==version) return;
-      outline=entries;ui.outlineList.replaceChildren();
-      if (!entries.length) {ui.outlineList.textContent='此文档没有内置目录。可以输入页码或查找全文。';return;}
-      for (const item of entries) {
-        const b=el('button','',item.title);b.type='button';b.style.paddingLeft=(8+Math.min(item.depth,5)*12)+'px';
-        listen(b,'click',run(()=>navigateSection(item)));ui.outlineList.append(b);
+      ui.outlineBox.hidden=false;ui.outline.setAttribute('aria-expanded','true');
+      if (outlineReady) return;
+      ui.outlineList.textContent='正在读取目录…';
+      const ticket=version;
+      outlineReady=getOutline();
+      try {
+        const entries=await outlineReady;
+        if (ticket!==version) return;
+        if (!entries.length) {ui.outlineList.textContent='此文档没有内置目录。可以输入页码或查找全文。';return;}
+        const list=el('ul');appendOutlineItems(list,entries);ui.outlineList.replaceChildren(list);
+      } catch (error) {
+        if (ticket!==version) return;
+        outlineReady=null;ui.outlineList.textContent='目录未能加载，请重新打开目录重试。';throw error;
       }
     }));
     function normalizedText(raw) {
@@ -1162,7 +1201,7 @@
       const previous=loading;loading=null;pdf=null;doc=null;
       await previous?.destroy().catch(()=>{});
       if (disposed || ticket!==version) return;
-      doc=input;count=0;page=1;indexMarks(input.marks);outline=null;pageCache=new Map();currentText='';refreshControls();
+      doc=input;count=0;page=1;indexMarks(input.marks);outlineReady=null;ui.outlineList.replaceChildren();pageCache=new Map();currentText='';refreshControls();
       pages=[];needle='';hits=[];hitIndex=-1;closePanels();ui.query.value=ui.matches.textContent='';
       ui.hitPrev.disabled=ui.hitNext.disabled=true;clearSelection();status('正在排版原文…');
       if (doc.kind==='pdf') {

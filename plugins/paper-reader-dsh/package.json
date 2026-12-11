@@ -1,6 +1,6 @@
 {
   "name": "paper-reader-dsh",
-  "version": "0.14.0",
+  "version": "0.14.1",
   "private": true,
   "description": "DeepSeek Harness 论文阅读、批注与阅读笔记",
   "type": "module",

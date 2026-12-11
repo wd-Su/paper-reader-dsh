@@ -77,8 +77,16 @@
 .pr-total { margin: 0 3px; font-size: 12px; white-space: nowrap; }
 .pr-sr { position: absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); white-space:nowrap; }
 .pr-drawer,.pr-search,.pr-notice { background: var(--pr-mist); flex: none; border-bottom: 1px solid var(--pr-line); }
-.pr-outline { padding: 8px 12px; max-height: 165px; overflow: auto; display: grid; gap: 2px; font-size: 12px; }
-.pr-outline button { text-align: left; white-space: normal; width: 100%; }
+.pr-outline { padding: 8px 12px; max-height: 165px; overflow: auto; font-size: 12px; }
+.pr-outline ul { list-style: none; margin: 0; padding: 0; }
+.pr-outline li > ul { margin-inline-start: 14px; border-inline-start: 1px solid var(--pr-line); }
+.pr-outline-row { display: grid; grid-template-columns: 28px minmax(0,1fr); align-items: stretch; }
+.pr-outline-row button { white-space: normal; text-align: start; }
+.pr-outline-title { grid-column: 2; padding: 4px 7px; overflow-wrap: anywhere; }
+.pr-outline-toggle { display: flex; align-items: center; justify-content: center; color: var(--pr-violet); }
+.pr-outline-toggle::before { content: ''; width: 7px; height: 7px; border: solid currentColor; border-width: 0 1.5px 1.5px 0; transform: rotate(-45deg); flex: none; }
+.pr-outline-toggle[aria-expanded="true"]::before { transform: rotate(45deg); }
+.pr-outline-toggle:only-child { grid-column: 1 / -1; justify-content: start; gap: 17px; padding-inline-start: 10px; overflow-wrap: anywhere; }
 .pr-search { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; padding: 6px 10px; }
 .pr-search input { min-width: 6rem; flex: 1; max-width: 20rem; height: 30px; padding: 4px 8px; border: 1px solid var(--pr-line); border-radius: 6px; background: #f8f8fb; }
 .pr-search button { border: 1px solid var(--pr-line); }
