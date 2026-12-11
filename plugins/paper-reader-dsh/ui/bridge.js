@@ -16,8 +16,8 @@
         window.dispatchEvent(new Event('paper-reader:fullscreen-ended'));
         return;
       }
-      if (data?.event === 'translation-saved') {
-        window.dispatchEvent(new CustomEvent('paper-reader:translation-saved',{detail:data}));
+      if (data?.event === 'translation-saved' || data?.event === 'manual-translation') {
+        window.dispatchEvent(new CustomEvent('paper-reader:'+data.event,{detail:data}));
         return;
       }
       const pending = waiting.get(data?.id);

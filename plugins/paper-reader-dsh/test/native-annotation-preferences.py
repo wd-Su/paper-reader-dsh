@@ -1,5 +1,6 @@
 """Annotation presets and explicit defaults across papers and a reloaded desktop panel."""
 import runpy
+import re
 import tempfile
 from pathlib import Path
 
@@ -32,9 +33,16 @@ def exercise(page):
     def save():
         dialog.get_by_role("button",name="保存",exact=True).click()
         expect(dialog).to_be_hidden()
+    def manual_translation(from_menu=False):
+        if from_menu:
+            menu_item("翻译")
+        else:
+            select_word()
+            frame.locator('[data-r="translate"]').click()
+        card=page.locator("[data-wordbook-root]")
+        card.get_by_role("button",name=re.compile("手写翻译批注|write a translation note",re.I)).click()
     open_file("First.txt")
-    select_word()
-    frame.locator('[data-r="translationMark"]').click()
+    manual_translation()
     expect(dialog.get_by_label("译文",exact=True)).to_be_focused()
     dialog.get_by_label("译文",exact=True).fill("神经的")
     dialog.get_by_text("批注设置",exact=True).click()
@@ -75,7 +83,7 @@ def exercise(page):
     entry.click()
     frame.locator(".paper-row").filter(has_text="Second").click()
     expect(content).to_contain_text("Second.txt")
-    menu_item("手写翻译批注")
+    manual_translation(from_menu=True)
     expect(dialog.get_by_label("译文",exact=True)).to_be_empty()
     dialog.get_by_text("批注设置",exact=True).click()
     expect(picker).to_have_value("#af3159")
@@ -83,8 +91,14 @@ def exercise(page):
     dialog.get_by_label("译文",exact=True).fill("神经系统的")
     picker.fill("#111111")
     save()
-    select_word()
-    frame.locator('[data-r="translationMark"]').click()
+    manual_translation()
+    expect(dialog.get_by_label("译文",exact=True)).to_have_value("神经系统的")
+    dialog.get_by_text("批注设置",exact=True).click()
+    expect(picker).to_have_value("#111111")
+    dialog.get_by_role("button",name="取消",exact=True).click()
+    frame.locator("#to-library").click()
+    open_file("Third.txt")
+    manual_translation()
     dialog.get_by_text("批注设置",exact=True).click()
     expect(picker).to_have_value("#af3159")
 
@@ -92,5 +106,5 @@ def exercise(page):
 if __name__=="__main__":
     run=runpy.run_path(str(Path(__file__).with_name("native-startup.py")))["run"]
     with tempfile.TemporaryDirectory(prefix="reader-annotation-defaults-") as tmp:
-        run(Path(tmp),exercise)
+        run(Path(tmp),exercise,extra_env={"DEEPSEEK_BASE_URL":"http://127.0.0.1:1"})
     print("Verified translation shortcut, independent defaults, one-off colors and preference persistence.")

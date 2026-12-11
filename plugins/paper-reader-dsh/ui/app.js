@@ -378,19 +378,13 @@
           if (local) {local.placement=saved.placement;local.updatedAt=saved.updatedAt;}
           return saved.placement;
         },
-        onTranslate:selection=>{
-          if (state.doc?.id===doc.id) return rpc('translateSelection',{...selection,id:doc.id,title:state.doc.title});
-        },
-        onTranslateAndAnnotate:async (passage,selection)=>{
+        onTranslate:(passage,selection)=>{
           if (state.viewer!==viewer) return;
           const {page,quote,anchor}=selection;
           const id='translation-'+page+'-'+anchor.start+'-'+anchor.end;
-          if (noteIndex(state.doc.assets).byId.has(id)) {
-            toast('这处选文已有翻译批注。');return;
-          }
           const {group,tags,color}=annotationDefaults('translation');
-          toast('正在翻译第 '+page+' 页的选文…');
-          await rpc('translateSelection',{...passage,id:doc.id,title:state.doc.title,
+          return rpc('translateSelection',{...passage,id:doc.id,title:state.doc.title,
+            annotationSaved:noteIndex(state.doc.assets).byId.has(id),
             annotation:{id,quote,anchor,group,tags,color}});
         },
         onBookmark:p=>wrap(()=>saveBookmark(p.page))(),
@@ -553,6 +547,17 @@
   function openGroupManager() {
     modal('管理分类',groupManager());
   }
+  async function showWordbookSettings() {
+    const {configFile,storageDir}=await rpc('wordbookSettings');
+    const box=el('div','wordbook-settings');
+    for (const [label,value] of [['配置文件',configFile],['当前词库目录',storageDir]]) {
+      const field=el('label','field-label',label),input=el('input');
+      input.readOnly=true;input.value=value;input.onclick=()=>input.select();
+      field.append(input);box.append(field);
+    }
+    box.append(el('p','meta','用文本编辑器打开配置文件，将 storageDir 改为希望存放词库的目录。保存后，下一次翻译就会使用新位置。'));
+    modal('词库设置',box);
+  }
   function annotationDefaults(scope) {
     const saved=state.prefs.annotationDefaults?.[scope] || {};
     const group=scope==='note'||Object.hasOwn(noteKinds,scope)?'idea':'evidence';
@@ -565,7 +570,7 @@
     return asset.type==='annotation' && asset.style==='wavy' && asset.tags?.some(tag=>tagKey(tag)==='翻译');
   }
   async function saveAnnotation(docId,asset,requireExisting,scope) {
-    const params={id:docId,asset,requireExisting};
+    const params={id:docId,asset,requireExisting,createOnly:!requireExisting && Boolean(asset.id)};
     if (scope) {
       const settings={group:asset.group,tags:asset.tags || [],color:asset.color ?? null};
       if(scope==='textbox') settings.fontSize=asset.fontSize;
@@ -742,7 +747,14 @@
     show(initial);
     return {field,read:()=>value,refresh:()=>show(value),useDefault(color){if(!edited) show(color);}};
   }
-  function editAsset(asset,preset) {
+  async function editManualTranslation({docId,page,annotation}) {
+    if (state.doc?.id!==docId) await openDocument(docId,undefined,{page});
+    else await state.viewer?.goTo(page);
+    if (state.doc?.id!==docId) return;
+    const existing=noteIndex(state.doc.assets).byId.get(annotation.id);
+    editAsset(existing ?? {type:'annotation',page,quote:annotation.quote,anchor:annotation.anchor},'translation',annotation.id);
+  }
+  function editAsset(asset,preset,createId) {
     const doc=state.doc; if(!doc) return;
     const type=asset.type||'note', page=asset.page||state.viewer?.context().page||1;
     const annotating=type==='annotation', configurable=annotating || type==='note';
@@ -872,7 +884,7 @@
           const style=shortcut?'wavy':form.elements.markStyle.value;
           if(style) updated.style=style;
         }
-        if(asset.id) updated.id=asset.id;
+        if(asset.id || createId) updated.id=asset.id || createId;
         if(asset.anchor) updated.anchor=asset.anchor;
         const scope=makeDefault.checked?selectedScope():null;
         await saveAnnotation(doc.id,updated,Boolean(asset.id),scope);
@@ -1365,6 +1377,7 @@
       click(id,()=>state.viewer?.goTo(state.viewer.context().page+step));
     }
     window.addEventListener('paper-reader:fullscreen-ended',leaveReadingLayout);
+    window.addEventListener('paper-reader:manual-translation',wrap(event=>editManualTranslation(event.detail)));
     window.addEventListener('paper-reader:translation-saved',({detail:{docId,asset}})=>{
       if (state.doc?.id!==docId || noteIndex(state.doc.assets).byId.has(asset.id)) return;
       state.doc.assets=[...state.doc.assets,asset];
@@ -1385,6 +1398,7 @@
     $('import-file').onchange=wrap(e=>{const f=e.target.files[0];e.target.value='';return chooseImport(f);});
     $('restore-file').onchange=wrap(e=>{const f=e.target.files[0];e.target.value='';return restoreBackup(f);});
     click('restore',()=>$('restore-file').click());
+    click('wordbook-settings',showWordbookSettings);
     click('shelf-docs',()=>changeShelf('docs')); click('shelf-assets',()=>changeShelf('assets'));
     $('library-query').oninput=()=>{state.shelfTicket++;state.assetPage=0;clearTimeout(state.searchTimer);state.searchTimer=setTimeout(wrap(renderShelf),150);};
     click('tab-notes',()=>setPane('notes')); click('tab-chat',()=>setPane('chat'));
@@ -1420,7 +1434,10 @@
     // is optional, including when an older desktop routes it to the host.
     const launch=initial ?? await rpc('launch').catch(()=>null);
     if(launch?.docId && state.epoch===ticket) {
-      try {await openDocument(launch.docId,undefined,launch);}
+      try {
+        if (launch.annotation) await editManualTranslation(launch);
+        else await openDocument(launch.docId,undefined,launch);
+      }
       catch(e) {await loadShelf(); toast('未能打开这篇论文。'+errorMessage(e));}
     }
   }

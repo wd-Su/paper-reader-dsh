@@ -9,6 +9,7 @@ import { workspacePaperTool } from '../src/workspace-paper.mjs';
 import { previewQuestion, answerQuestion } from '../src/ai.mjs';
 import { receiveDesk } from '../src/handoff.mjs';
 import { availableImageModels, modelContext } from './model.mjs';
+import { createWordbook } from '../src/wordbook/service.mjs';
 
 export const name='paper-reader-dsh';
 export const inject=['connection','tools','llm','agentDefaultModel'];
@@ -115,10 +116,20 @@ export function pageImageTool(ctx) {
 
 const json=(value,status=200)=>Response.json(value,{status,headers:{'cache-control':'no-store','x-content-type-options':'nosniff'}});
 export function apply(ctx) {
+  const wordbook=createWordbook();
   ctx.connection.fetch.register({path:'/api/paper-reader',methods:['POST'],requestBody:'buffered',async fetch(request){
     if (request.headers.get('content-type')?.split(';')[0].trim()!=='application/json') return json({error:'请求需要 JSON 格式。'},415);
     try {
       const {method,params,modelRoute}=await request.json();
+      if (method==='wordbookSettings') {
+        const {configFile,storageDir}=await wordbook.settings();
+        return json({value:{configFile,storageDir}});
+      }
+      if (method==='translate') {
+        if (!params || typeof params!=='object' || Array.isArray(params)) throw new Error('翻译请求无效。');
+        const getModel=route=>modelContext(ctx,route ?? modelRoute,request.signal);
+        return json({value:await wordbook.translate(params,getModel,request.signal)});
+      }
       if (method==='defaultAgentSupportsImages') {
         const route=ctx.agentDefaultModel.currentSelection();
         const model=route && await ctx.llm.resolveModelInfo(route.provider,route.model,request.signal);

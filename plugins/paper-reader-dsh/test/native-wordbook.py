@@ -1,4 +1,4 @@
-"""Exercise the reader alone and with its sibling wordbook in isolated DSH profiles."""
+"""Verify the built-in translation card, JSONL wordbook and selection annotations in DSH."""
 import hashlib
 import json
 import re
@@ -15,16 +15,22 @@ from playwright.sync_api import expect
 PAGES = ["The electrical charge propagates between conductors.",
          "A service charge is included on the invoice."]
 TRANSLATIONS = ["电荷", "服务费"]
+CHAT_SENTENCE = "Copper wire conducts charge."
 
 
 class TranslationModel(BaseHTTPRequestHandler):
+    def handle(self):
+        try:
+            super().handle()
+        except (ConnectionResetError, BrokenPipeError):
+            pass  # The temporary desktop closes keep-alive sockets at shutdown.
+
     def log_message(self, *_):
         pass
 
     def do_POST(self):
         request = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         prompt = json.dumps(request["messages"], ensure_ascii=False)
-        self.server.prompts.append(prompt)
         if self.server.hold_next:
             self.server.hold_next = False
             self.server.started.set()
@@ -33,13 +39,19 @@ class TranslationModel(BaseHTTPRequestHandler):
             translation = TRANSLATIONS[0]
         elif "invoice" in prompt:
             translation = TRANSLATIONS[1]
+        elif "Copper" in prompt:
+            translation = "铜"
         else:
             translation = "缺少原句"
-        background = "再次核对当前句子的语境。" if len(self.server.prompts) == 3 else "依据当前句子的语境翻译。"
+        background = f"第 {len(self.server.prompts)+1} 次语境解释。"
         result = json.dumps({"kind":"word", "language":"en", "targetLanguage":"zh-Hans",
                              "translation":"" if self.server.fail_next else translation,
                              "phonetic":"/tʃɑːdʒ/", "background":background}, ensure_ascii=False)
         self.server.fail_next = False
+        if request.get("tools"):
+            result = CHAT_SENTENCE
+        else:
+            self.server.prompts.append(prompt)
         self.send_response(200)
         self.send_header("Content-Type", "text/event-stream")
         self.end_headers()
@@ -60,15 +72,15 @@ class TranslationModel(BaseHTTPRequestHandler):
 def select_charge(frame, index):
     span = frame.locator(".pr-pdf-text span").filter(has_text=PAGES[index]).first
     span.wait_for()
-    # Locate the word in the transformed PDF.js text run, then use a real mouse selection.
+    # Select the exact PDF text offsets even when a saved, clickable mark covers the word.
     point = span.evaluate("""el => {
         const range = document.createRange(), start = el.textContent.indexOf('charge');
         range.setStart(el.firstChild, start);
         range.setEnd(el.firstChild, start + 6);
         const box = range.getBoundingClientRect(), span = el.getBoundingClientRect();
+        getSelection().removeAllRanges();getSelection().addRange(range);
         return {x: box.x + box.width / 2 - span.x, y: box.y + box.height / 2 - span.y};
     }""")
-    span.dblclick(position=point)
     assert span.evaluate("el => el.ownerDocument.getSelection().toString().trim()") == "charge"
     return span, point
 
@@ -89,175 +101,204 @@ def open_paper(page):
     return frame, "paper-reader://document/" + hashlib.sha256(original).hexdigest()
 
 
-def reader_alone(page):
-    frame, _ = open_paper(page)
-    select_charge(frame, 0)
-    frame.locator('[data-r="translate"]').click()
-    expect(frame.locator('[data-r="status"]')).to_contain_text("安装并启用「划词翻译词库」")
-    frame.get_by_role("button", name="翻译并批注", exact=True).click()
-    expect(frame.locator('[data-r="status"]')).to_contain_text("手写翻译批注")
-    expect(frame.locator(".asset-card")).to_have_count(0)
-    expect(page.locator("[data-wordbook-root]")).to_have_count(0)
-    frame.locator('[data-r="translationMark"]').click()
-    frame.locator("#edit-note").fill("这段语境中指电荷。")
-    frame.locator("#sheet-modal").get_by_role("button", name="保存", exact=True).click()
-    expect(frame.locator(".asset-card")).to_contain_text("这段语境中指电荷。")
-    frame.locator('[data-r="next"]').click()
-    expect(frame.locator(".pr-pdf-text")).to_contain_text(PAGES[1])
+def open_translation(page, frame, index, context_menu=False, marked=False):
+    span, point = select_charge(frame, index)
+    bar = frame.locator('[data-r="actions"]')
+    expect(bar.get_by_role("button", name="翻译", exact=True)).to_be_visible()
+    expect(bar.get_by_role("button", name=re.compile("手写翻译批注|翻译并批注"))).to_have_count(0)
+    if context_menu or marked:
+        span.click(button="right", position=point)
+        menu = frame.get_by_role("menu", name="原文操作")
+        expect(menu.get_by_role("menuitem", name=re.compile("翻译"))).to_have_count(1)
+        menu.get_by_role("menuitem", name="翻译", exact=True).click()
+    else:
+        bar.get_by_role("button", name="翻译", exact=True).click()
+    card = page.locator("[data-wordbook-root]")
+    expect(card).to_be_visible()
+    return card
+
+
+def close_card(card):
+    card.get_by_role("button", name=re.compile("关闭|close", re.I)).click()
+    expect(card).to_have_count(0)
+
+
+def translation_button(card):
+    return card.get_by_role("button", name=re.compile("翻译并批注|translate and annotate", re.I))
+
+
+def saved_button(card):
+    return card.get_by_role("button", name=re.compile("已加入批注|已添加批注|已批注|annotat.*added|annotat.*saved", re.I))
+
+
+def check_record(record, uri, page_index):
+    assert record["schema"] == "dsh.wordbook.entry"
+    assert record["origin"]["surface"] == "paper-reader"
+    assert record["text"] == "charge" and record["translation"] == TRANSLATIONS[page_index]
+    assert record["phonetic"] == "/tʃɑːdʒ/"
+    source = record["context"]
+    assert "Charge study" in source["pageTitle"], source
+    assert source["pagePath"] == f"{uri}#page={page_index + 1}", source
+    assert PAGES[page_index] in source["snippet"] and PAGES[1 - page_index] not in source["snippet"], source
 
 
 def exercise(page, model, storage):
-    page.set_default_timeout(18000)
+    page.set_default_timeout(15000)
     frame, uri = open_paper(page)
-    card = page.locator("[data-wordbook-root]")
-    button = frame.locator('[data-r="translate"]')
-    fullscreen = frame.locator("#toggle-fullscreen")
-    fullscreen.click()
-    expect(fullscreen).to_have_attribute("aria-label","退出全屏")
-    span, point = select_charge(frame, 0)
-    expect(button).to_be_visible()
-    page.wait_for_timeout(350)  # Highlighting without choosing an action must not call the model.
-    expect(card).to_have_count(0)
-    assert not model.prompts and not entries(storage)
-    span.click(button="right",position=point)
-    menu=frame.get_by_role("menu",name="原文操作")
-    expect(menu.get_by_role("menuitem",name="添加批注")).to_be_visible()
-    assert not model.prompts
-    menu.get_by_role("menuitem",name="翻译",exact=True).click()
-    expect(card).to_contain_text(TRANSLATIONS[0])
-    source_label = card.locator("[data-wordbook-source]")
-    expect(source_label).to_contain_text(re.compile(r"Charge study.*(?:第\s*1\s*页|Page 1)", re.I))
-    assert len(entries(storage)) == 1
-    close = card.get_by_role("button", name=re.compile("关闭|close", re.I))
-    close.click()
-    fullscreen.click()
-    expect(frame.locator('[data-r="page"]')).to_have_value("1")
-    frame.locator('[data-r="next"]').click()
-    select_charge(frame, 1)
-    button.click()
-    expect(card).to_contain_text(TRANSLATIONS[1])
-    expect(source_label).to_contain_text(re.compile(r"Charge study.*(?:第\s*2\s*页|Page 2)", re.I))
-    card.get_by_role("button", name=re.compile("重新翻译|translate again", re.I)).click()
-    # Retranslation should produce a new entry with the same page and context.
-    expect(card).to_contain_text("再次核对当前句子的语境。")
-    saved = entries(storage)
-    assert len(saved) == 3, saved
-    for record, index in zip(saved, [0, 1, 1]):
-        assert record["schema"] == "dsh.wordbook.entry"
-        assert record["origin"]["surface"] == "paper-reader"
-        assert record["text"] == "charge" and record["translation"] == TRANSLATIONS[index]
-        source = record["context"]
-        assert "Charge study" in source["pageTitle"], source
-        assert source["pagePath"] == f"{uri}#page={index + 1}", source
-        assert PAGES[index] in source["snippet"] and PAGES[1 - index] not in source["snippet"], source
-    assert len(model.prompts) == 3
-    close.click()
-    evidence = frame.locator('[data-r="evidence"]')
-    expect(evidence).to_be_visible()
-    assert evidence.evaluate("el => el.ownerDocument.getSelection().toString().trim()") == "charge"
-    evidence.click()
-    frame.locator("#edit-note").fill("charge 在此指收费。")
-    frame.locator("#sheet-modal").get_by_role("button", name="保存", exact=True).click()
-    expect(frame.locator(".asset-card")).to_contain_text("charge 在此指收费。")
-    expect(frame.locator('[data-r="page"]')).to_have_value("2")
-    assert len(model.prompts) == 3
-
-
-def automatic_note(page, model, storage):
-    # The same failure can be retried in place. Once requested, the save belongs
-    # to the original paper and anchor even when another page is currently open.
-    frame, uri = open_paper(page)
-    frame.locator("body").evaluate("""async () => paperReader.call('setPrefs', {prefs:{annotationDefaults:{
-      translation:{group:'method', tags:['生词'], color:'#337788'}
+    frame.locator("body").evaluate("""() => paperReader.call('setPrefs',{prefs:{annotationDefaults:{
+        translation:{group:'method',tags:['生词'],color:'#337788'}
     }}})""")
     frame.locator("#back-dsh").click()
     page.get_by_role("button", name="论文阅读", exact=True).click()
     frame.locator(".paper-row").filter(has_text="Charge study").click()
-    auto = frame.get_by_role("button", name="翻译并批注", exact=True)
-    note = frame.locator(".asset-card")
-    model.fail_next = True
-    before = len(model.prompts)
-    select_charge(frame, 0)
-    auto.click()
-    expect(frame.locator('[data-r="status"]')).to_contain_text("未返回有效译文")
-    expect(note).to_have_count(0)
-    assert not entries(storage)
+    fullscreen = frame.locator("#toggle-fullscreen")
+    fullscreen.click()
+    expect(fullscreen).to_have_attribute("aria-label","退出全屏")
 
-    model.hold_next = True
-    span, point = select_charge(frame, 0)
-    span.click(button="right", position=point)
-    frame.get_by_role("menuitem", name="翻译并批注", exact=True).click()
-    assert model.started.wait(10)
-    auto.click()
-    frame.locator('[data-r="next"]').click()
-    expect(frame.locator('[data-r="page"]')).to_have_value("2")
-    model.resume.set()
-    expect(note).to_contain_text("电荷")
+    # Select first, without performing either a lookup or a write.
+    select_charge(frame, 0)
+    expect(page.locator("[data-wordbook-root]")).to_have_count(0)
+    assert not model.prompts and not entries(storage)
+    model.fail_next = True
+    card = open_translation(page, frame, 0, context_menu=True)
+    expect(card).to_contain_text("未返回有效译文")
+    expect(frame.locator(".asset-card")).to_have_count(0)
+    assert not entries(storage)
+    retry = card.get_by_role("button", name=re.compile(r"^重试$|^retry$", re.I))
+    retry.click()
+    expect(card).to_contain_text(TRANSLATIONS[0])
+    expect(card.locator("[data-wordbook-source]")).to_contain_text(re.compile(r"Charge study.*(?:第\s*1\s*页|Page 1)", re.I))
+    assert len(model.prompts) == 2 and len(entries(storage)) == 1
+    check_record(entries(storage)[0], uri, 0)
+    close_card(card)
+    assert frame.locator('[data-r="translate"]').evaluate("el=>el.ownerDocument.getSelection().toString().trim()") == "charge"
+
+    # An open result is bound to the original selection, even after changing pages.
+    card = open_translation(page, frame, 0)
+    expect(card).to_contain_text(TRANSLATIONS[0])
+    expect(frame.locator(".asset-card")).to_have_count(0)
+    frame.locator(".pr-stage").press("ArrowRight")
+    expect(frame.locator(".pr-pdf-text")).to_contain_text(PAGES[1])
+    translation_button(card).click()
+    expect(saved_button(card)).to_be_disabled()
+    note = frame.locator(".asset-card")
+    expect(note).to_contain_text(TRANSLATIONS[0])
     expect(note).to_contain_text("/tʃɑːdʒ/")
     expect(note).to_contain_text("#翻译")
     expect(note).to_contain_text("#生词")
-    expect(note).to_have_attribute("data-group", "method")
-    expect(note).to_have_css("border-left-color", "rgb(51, 119, 136)")
     expect(note).to_contain_text("波浪线")
-    assert len(model.prompts) == before + 2
-    saved = entries(storage)
-    assert len(saved) == 1 and saved[0]["context"]["pagePath"] == uri + "#page=1"
-    assert saved[0]["phonetic"] == "/tʃɑːdʒ/"
+    expect(note).to_have_attribute("data-group","method")
+    expect(note).to_have_css("border-left-color","rgb(51, 119, 136)")
     expect(frame.locator(".pr-ink")).to_have_count(0)
+    assert len(model.prompts) == 2 and len(entries(storage)) == 1
+    close_card(card)
+    fullscreen.click()
     frame.locator('[data-r="prev"]').click()
     expect(frame.locator(".pr-ink")).to_have_count(1)
     note.get_by_role("button", name="编辑", exact=True).click()
     frame.locator("#edit-note").fill("我校订的电荷释义")
     frame.locator("#sheet-modal").get_by_role("button", name="保存", exact=True).click()
-    span.click(button="right", position=point)
-    frame.get_by_role("menuitem", name="翻译并批注", exact=True).click()
-    expect(frame.locator("#toast")).to_have_text("这处选文已有翻译批注。")
+    expect(frame.locator("#sheet-modal")).to_be_hidden()
     expect(note).to_contain_text("我校订的电荷释义")
-    expect(note).to_have_count(1)
-    assert len(model.prompts) == before + 2
-    # A different occurrence of the same word gets its own note and meaning.
+    card = open_translation(page, frame, 0,marked=True)
+    expect(saved_button(card)).to_be_disabled()
+    expect(note).to_contain_text("我校订的电荷释义")
+    assert len(model.prompts) == 2 and len(entries(storage)) == 1
+    close_card(card)
+
+    # Changing papers while translating must never attach the result to the new paper.
     frame.locator('[data-r="next"]').click()
-    select_charge(frame, 1)
-    model.started.clear()
-    model.resume.clear()
     model.hold_next = True
-    auto.click()
+    card = open_translation(page, frame, 1)
     assert model.started.wait(10)
-    frame.locator("#back-dsh").click()
-    page.get_by_role("button", name="论文阅读", exact=True).click()
-    frame.locator(".paper-row").filter(has_text="Charge study").click()
-    expect(frame.locator(".pr-pdf-text")).to_contain_text(PAGES[1])
+    frame.locator("#to-library").click()
+    frame.locator("#import-file").set_input_files({"name":"Other.txt","mimeType":"text/plain","buffer":b"Another document."})
+    expect(frame.locator(".pr-prose")).to_contain_text("Another document.")
     model.resume.set()
-    expect(note.filter(has_text="服务费")).to_contain_text("/tʃɑːdʒ/")
-    expect(note).to_have_count(2)
-    expect(page.locator("[data-wordbook-root]")).to_have_count(0)
+    expect(card).to_contain_text(TRANSLATIONS[1])
+    translation_button(card).click()
+    expect(saved_button(card)).to_be_disabled()
+    expect(frame.locator(".asset-card")).to_have_count(0)
+    close_card(card)
+    frame.locator("#to-library").click()
+    frame.locator(".paper-row").filter(has_text="Charge study").click()
+    expect(frame.locator(".asset-card")).to_have_count(2)
+    expect(frame.locator(".asset-card").filter(has_text=TRANSLATIONS[1])).to_contain_text("/tʃɑːdʒ/")
+    records=entries(storage)
+    assert len(model.prompts) == 3 and len(records) == 2
+    check_record(records[1], uri, 1)
+    card = open_translation(page, frame, 1,marked=True)
+    expect(saved_button(card)).to_be_disabled()
+    card.get_by_role("button", name=re.compile("重新翻译|translate again", re.I)).click()
+    expect(card).to_contain_text("第 4 次语境解释。")
+    assert len(model.prompts) == 4 and len(entries(storage)) == 3
+    check_record(entries(storage)[2],uri,1)
+    close_card(card)
+
+
+def check_chat(page, frame, model, storage, legacy_storage):
+    # Exercise DSH's real selection interactions in a chat, with either installation.
+    frame.locator("#tab-chat").click()
+    frame.locator("#agent-question").fill("Give the short example for the translator.")
+    frame.locator("#ask-agent").click()
+    source = page.locator("[data-text-interaction-source]").filter(has_text=CHAT_SENTENCE).last
+    expect(source).to_be_visible(timeout=35000)
+    text = source.get_by_text(CHAT_SENTENCE,exact=True).last
+    text.dblclick(position={"x":10,"y":8})
+    assert text.evaluate("el=>el.ownerDocument.getSelection().toString().trim()") == "Copper"
+    text.click(button="right",position={"x":10,"y":8})
+    action=page.locator("[data-wordbook-action]")
+    expect(action).to_have_count(1)
+    before=len(model.prompts)
+    action.click()
+    card=page.locator("[data-wordbook-root]")
+    expect(card).to_have_count(1)
+    expect(card).to_contain_text("铜")
+    expect(translation_button(card)).to_have_count(0)
+    records=entries(storage)+entries(legacy_storage)
+    written=[record for record in records if record["text"]=="Copper"]
+    assert len(model.prompts)==before+1 and len(written)==1, written
+    assert written[0]["origin"]["surface"]=="web-ui"
 
 
 if __name__ == "__main__":
     run = runpy.run_path(str(Path(__file__).with_name("native-startup.py")))["run"]
     wordbook = Path(__file__).resolve().parents[2]/"dsh-wordbook"
-    assert (wordbook/"package.json").is_file(), "Expected plugins/dsh-wordbook next to plugins/paper-reader-dsh."
-    with tempfile.TemporaryDirectory(prefix="reader-wordbook-") as tmp, ThreadingHTTPServer(("127.0.0.1", 0), TranslationModel) as model:
-        directory = Path(tmp)
-        storage = directory/"vocabulary"
-        base = f"http://127.0.0.1:{model.server_port}"
-        patch = [{"id":"llm-deepseek", "name":"@deepseek-ai/dsh-llm-deepseek-api-key",
-                  "config":{"baseURL":base, "thinking":"disabled", "models":[{"id":"reader-wordbook-test","inputModalities":["text"]}]}},
-                 {"id":"wordbook", "name":"@local/dsh-wordbook",
-                  "config":{"storageDir":str(storage), "provider":"deepseek-official", "model":"reader-wordbook-test"}}]
-        model.prompts = []
-        model.fail_next = model.hold_next = False
-        model.started, model.resume = threading.Event(), threading.Event()
-        threading.Thread(target=model.serve_forever, daemon=True).start()
+    with tempfile.TemporaryDirectory(prefix="reader-wordbook-") as tmp, ThreadingHTTPServer(("127.0.0.1",0),TranslationModel) as model:
+        directory=Path(tmp)
+        base=f"http://127.0.0.1:{model.server_port}"
+        route={"provider":"deepseek-official","model":"reader-wordbook-test"}
+        patch=[{"id":"llm-deepseek","name":"@deepseek-ai/dsh-llm-deepseek-api-key",
+                "config":{"baseURL":base,"thinking":"disabled","models":[{"id":route["model"],"inputModalities":["text"]}]}},
+               {"id":"agent-default-model","name":"@deepseek-ai/dsh-agent-default-model","config":route},
+               {"id":"workspace-controller","name":"@deepseek-ai/dsh-api-workspace-controller",
+                "config":{"documentsDirectory":str(directory/"documents")}}]
+        (directory/"documents").mkdir()
+        threading.Thread(target=model.serve_forever,daemon=True).start()
         try:
-            run(directory/"standalone", reader_alone, extra_env={"DEEPSEEK_BASE_URL":base})
-            assert not model.prompts
-            run(directory/"linked", lambda page:exercise(page, model, storage), json.dumps(patch), {"DEEPSEEK_BASE_URL":base},
-                extra_bundles={"@local/dsh-wordbook":wordbook})
-            note_storage = directory/"annotation-vocabulary"
-            patch[1]["config"]["storageDir"] = str(note_storage)
-            run(directory/"notes", lambda page:automatic_note(page, model, note_storage), json.dumps(patch),
-                {"DEEPSEEK_BASE_URL":base}, extra_bundles={"@local/dsh-wordbook":wordbook})
+            for mode in ("reader", "with-wordbook"):
+                instance=directory/mode
+                legacy=instance/"legacy-vocabulary"
+                storage=instance/"dsh"/"wordbook" if mode=="reader" else instance/"custom-vocabulary"
+                config_file=instance/"dsh"/"paper-reader"/"wordbook.json"
+                bundles={}
+                additions=[]
+                if mode=="with-wordbook":
+                    config_file.parent.mkdir(parents=True)
+                    config_file.write_text(json.dumps({"storageDir":str(storage),**route}),encoding="utf-8")
+                    bundles={"@local/dsh-wordbook":wordbook}
+                    additions=[{"id":"wordbook","name":"@local/dsh-wordbook","config":{"storageDir":str(legacy),**route}}]
+                model.prompts=[]
+                model.fail_next=model.hold_next=False
+                model.started,model.resume=threading.Event(),threading.Event()
+
+                def check(page):
+                    exercise(page,model,storage)
+                    assert not entries(legacy)
+                    assert json.loads(config_file.read_text(encoding="utf-8"))["storageDir"]==("" if mode=="reader" else str(storage))
+                    check_chat(page,page.frame_locator('iframe[title="论文阅读"]'),model,storage,legacy)
+
+                run(instance,check,json.dumps(patch+additions),{"DEEPSEEK_BASE_URL":base},extra_bundles=bundles)
+                print(f"{mode}: verified translation, vocabulary, original selection and chat.",flush=True)
         finally:
             model.shutdown()
-    print("Standalone reader and optional sibling wordbook verified with a loopback model and temporary JSONL records.")

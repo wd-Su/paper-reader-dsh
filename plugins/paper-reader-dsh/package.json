@@ -1,13 +1,12 @@
 {
   "name": "paper-reader-dsh",
-  "version": "0.14.1",
-  "private": true,
-  "description": "DeepSeek Harness 论文阅读、批注与阅读笔记",
+  "version": "0.15.0",
+  "description": "DeepSeek Harness 论文阅读、批注、划词翻译与本地词库",
   "type": "module",
   "main": "./dsh/host.mjs",
   "exports": {
     ".": "./dsh/host.mjs",
-    "./client": "./dsh/client.js",
+    "./client": "./dist/client.js",
     "./cordis.patch.yml": "./cordis.patch.yml",
     "./package.json": "./package.json"
   },
@@ -15,11 +14,14 @@
     "src",
     "ui",
     "dsh",
+    "dist",
     "docs",
     "cordis.patch.yml",
     "README.md"
   ],
   "scripts": {
+    "build": "esbuild dsh/client.js --bundle --format=iife --target=es2022 --charset=utf8 --outfile=dist/client.js",
+    "prepack": "npm run build",
     "test": "node --test"
   },
   "engines": {
@@ -38,5 +40,8 @@
     "client": {
       "platform": "web"
     }
+  },
+  "devDependencies": {
+    "esbuild": "0.28.2"
   }
 }

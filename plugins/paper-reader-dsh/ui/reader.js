@@ -237,8 +237,6 @@
       '<label class="pr-mark-choice">样式 <select data-r="markStyle" aria-label="标记样式"></select></label>'+
       button('evidence','将选文标记为证据','证据')+button('question','将选文标记为疑问','疑问')+button('idea','记下选文引发的想法','想法')+
       '<select data-r="moreGroups" aria-label="其他批注分类"></select>'+
-      (callbacks.onTranslateAndAnnotate ? button('autoTranslation','翻译并批注','翻译并批注','translate') : '')+
-      (callbacks.onAnnotate ? button('translationMark','手写翻译批注','手写翻译批注','evidence') : '')+
       (callbacks.onTranslate ? button('translate','翻译','翻译') : '')+button('ask','向 AI 提问所选文字','问 AI')+'</div>'+
       '<div class="pr-context-menu" role="menu" aria-label="原文操作" data-r="contextMenu" hidden></div>'+
       '<div class="pr-notice" role="status" data-r="status" hidden></div>';
@@ -344,36 +342,27 @@
     }
     listen(document,'selectionchange',selectionChanged);
     listen(ui.actions,'mousedown',event=>{if (event.target.closest('button')) event.preventDefault();});
-    async function translate(value,annotate) {
+    async function translate(value) {
       const passage=value && layer && selectedPassage(layer,value);
       if (!passage) return;
-      if (!annotate) return callbacks.onTranslate(passage);
       // Mouse double-clicks and drags can include a space around the same word.
       const raw=layer.textContent.slice(value.start,value.end);
       const anchor={...value.anchor,start:value.start+raw.length-raw.trimStart().length,
         end:value.start+raw.trimEnd().length};
       status('');
-      await callbacks.onTranslateAndAnnotate(passage,{...value,anchor});
-      if (selection?.page===value.page && selection.start===value.start && selection.end===value.end) clearSelection();
+      return callbacks.onTranslate(passage,{...value,anchor});
     }
-    if (ui.translate) listen(ui.translate,'click',run(()=>translate(selection,false)));
-    if (ui.autoTranslation) listen(ui.autoTranslation,'click',run(()=>translate(selection,true)));
+    if (ui.translate) listen(ui.translate,'click',run(()=>translate(selection)));
     function annotate(value,group) {
       if (!value) return;
       clearSelection();
       return callbacks.onAnnotate?.({...value,style:ui.markStyle.value,...(group?{group}:{})});
-    }
-    function annotateTranslation(value) {
-      if (!value) return;
-      clearSelection();
-      return callbacks.onAnnotate({...value,style:'wavy',tags:['翻译']},'translation');
     }
     for (const group of quickGroups) listen(ui[group],'click',run(()=>annotate(selection,group)));
     listen(ui.moreGroups,'change',run(()=>{
       const id=ui.moreGroups.value;ui.moreGroups.value='';
       if(id) return annotate(selection,id);
     }));
-    if (ui.translationMark) listen(ui.translationMark,'click',run(()=>annotateTranslation(selection)));
     listen(ui.ask,'click',run(()=>{if (selection) {const value=selection;clearSelection();return callbacks.onAsk?.(value);}}));
 
     function guardRead(operation) {
@@ -650,9 +639,7 @@
       }
       if (value) {
         if (callbacks.onAnnotate) item('添加批注',()=>annotate(value));
-        if (callbacks.onTranslateAndAnnotate) item('翻译并批注',()=>translate(value,true));
-        if (callbacks.onTranslate) item('翻译',()=>translate(value,false));
-        if (callbacks.onAnnotate) item('手写翻译批注',()=>annotateTranslation(value));
+        if (callbacks.onTranslate) item('翻译',()=>translate(value));
         if (callbacks.onAsk) item('问 AI',()=>{clearSelection();return callbacks.onAsk(value);});
         item('复制原文',async()=>{
           // A keyboard-opened menu can own focus, so copy the snapshotted text explicitly.

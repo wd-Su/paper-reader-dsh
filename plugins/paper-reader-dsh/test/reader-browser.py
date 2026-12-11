@@ -104,7 +104,7 @@ def check_ocr_selection(tab, frame):
         tab.mouse.down()
         tab.mouse.move(box["x"] + box["width"] - 1, middle, steps=10)
         tab.mouse.up()
-        frame.get_by_role("button", name="手写翻译批注", exact=True).click()
+        frame.locator('[data-r="evidence"]').click()
         quote = frame.evaluate("saved.quote")
         assert "scan text" in quote, quote
         assert frame.evaluate("saved.anchor.rects") and not dialog.is_visible()
@@ -220,7 +220,7 @@ def check(browser):
     <body><main id="viewer"></main>VENDOR<script>JS</script>
     <script>window.translations=[];window.v=createPaperReader(document.querySelector('main'),{
     loadPdfAsset:window.asset,onAnnotate:(x,kind)=>{window.saved=x;window.annotationKind=kind;},onAsk:x=>window.asked=x,
-    onTranslate:x=>window.translations.push(x),
+    onTranslate:(passage,selection)=>{window.translations.push(passage);window.translationSelection=selection;},
     onBookmark:x=>window.bookmark=x,onMarkClick:id=>window.picked=id});</script></body></html>"""
     inner = inner.replace("JS", (ROOT / "ui/reader.js").read_text("utf-8"))
     scripts = ["vendor/notes/markdown-it.js", "vendor/notes/katex.js",
@@ -278,11 +278,11 @@ def check(browser):
     assert passage["text"] == "evidence\nNotes", passage
     assert "Reading with evidence\nNotes survive" in passage["context"] and passage["page"] == 1
     assert frame.evaluate("getSelection().toString()") == original_selection
-    frame.get_by_role("button",name="手写翻译批注",exact=True).click()
-    translation = frame.evaluate("saved")
+    expect(frame.get_by_role("button",name="手写翻译批注",exact=True)).to_have_count(0)
+    expect(frame.get_by_role("button",name="翻译并批注",exact=True)).to_have_count(0)
+    translation = frame.evaluate("translationSelection")
     assert translation["quote"] == original_selection.strip() and translation["anchor"]["rects"]
-    assert translation["tags"] == ["翻译"] and translation["style"] == "wavy" and "group" not in translation
-    assert frame.evaluate("annotationKind") == "translation" and frame.evaluate("translations.length") == 1
+    assert frame.evaluate("translations.length") == 1
     frame.evaluate("""() => {
       const span=[...document.querySelectorAll('.pr-pdf-text span')].find(s=>s.textContent.includes('Reading'));
       const range=document.createRange();range.selectNodeContents(span);

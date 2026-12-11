@@ -161,3 +161,5 @@ dialog::backdrop{background:#292c416b}.dialog-head{display:flex;align-items:cent
 }
 .export-option.primary small{color:inherit}
 .embedded-note-text{max-height:52vh;overflow:auto;overscroll-behavior:contain;padding:4px 8px 4px 0;color:var(--ink);white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.65;user-select:text}
+.wordbook-settings .field-label { display:grid; gap:4px; margin-bottom:12px; }
+.wordbook-settings input { width:100%; font-weight:normal; }

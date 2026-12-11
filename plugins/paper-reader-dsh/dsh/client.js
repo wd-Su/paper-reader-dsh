@@ -1,3 +1,5 @@
+import { createWordbookClient } from './translation-card.js';
+
 window.__ModuleLoader__.load({
   id: 'paper-reader-dsh',
   factory: require => {
@@ -9,7 +11,7 @@ window.__ModuleLoader__.load({
       'list', 'get', 'readFile', 'importFile', 'beginImport', 'importChunk', 'finishImport', 'abortImport', 'progress',
       'saveAsset', 'removeAsset', 'newThread', 'deleteThread', 'exportMarkdown', 'backup', 'restore',
       'getPrefs','setPrefs','getGroups','saveGroup','renameDoc','deleteDoc','searchAssets', 'indexPages', 'readPages', 'readerAsset',
-      'beginImage','saveImage','readImage', 'beginPdfExport','readPdfExport','finishPdfExport', ...modelMethods
+      'beginImage','saveImage','readImage', 'beginPdfExport','readPdfExport','finishPdfExport','wordbookSettings', ...modelMethods
     ]);
 
     function activeRoute(ctx) {
@@ -162,20 +164,19 @@ window.__ModuleLoader__.load({
       }));
     }
 
-    async function host(method, params, modelRoute) {
+    async function host(method, params, modelRoute, signal) {
       // Desktop's preload owns its IPC transport. Web uses its existing DSH login cookie.
       const transport = window.__DSH_TRANSPORT__?.fetch ?? window.fetch.bind(window);
       const response = await transport('api/paper-reader', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        credentials: 'same-origin', body: JSON.stringify({ method, params, modelRoute }),
+        credentials: 'same-origin', body: JSON.stringify({ method, params, modelRoute }), signal,
       });
       const result = await response.json().catch(() => ({}));
       if (!response.ok) throw new Error(result.error || 'DSH 服务未响应（HTTP ' + response.status + '）。');
       return result.value;
     }
 
-    const pendingTranslations = new Map();
-    async function translateSelection(params) {
+    function translateSelection(wordbook,params,onManual) {
       const { id, title, page, text, context, annotation } = params || {};
       if (typeof id !== 'string' || !/^[a-f0-9]{64}$/.test(id) || !Number.isSafeInteger(page) || page < 1 ||
           typeof text !== 'string' || !text.trim()) {
@@ -186,33 +187,17 @@ window.__ModuleLoader__.load({
         pageTitle: typeof title === 'string' ? title.slice(0, 200) : '',
         pagePath: 'paper-reader://document/' + id + '#page=' + page,
       };
-      if (!annotation) {
-        const request = new CustomEvent('dsh-wordbook:translate-selection', { cancelable:true, detail });
-        if (window.dispatchEvent(request)) throw new Error('使用选词翻译需要在 DSH 插件管理中安装并启用「划词翻译词库」，然后重新打开 DSH。');
-        return { accepted:true };
-      }
-      const key = id + ':' + annotation.id;
-      if (pendingTranslations.has(key)) return pendingTranslations.get(key);
-      let response;
-      const request = new CustomEvent('dsh-wordbook:translate-for-note', { cancelable:true,
-        detail:{...detail, respondWith(result) { response = result; }},
+      wordbook.openPaper({...detail, annotationSaved:params.annotationSaved,
+        onManual:()=>onManual({docId:id,page,annotation}),
+        async onAnnotate(entry) {
+          const note=[entry.phonetic,entry.translation].filter(Boolean).join('\n');
+          const asset=await host('saveAsset',{id,createOnly:true,asset:{
+            ...annotation,type:'annotation',style:'wavy',page,text:note,
+          }});
+          window.dispatchEvent(new CustomEvent('paper-reader:translation-saved',{detail:{docId:id,asset}}));
+        },
       });
-      if (window.dispatchEvent(request) || !response) {
-        throw new Error('自动翻译批注需要安装并启用「划词翻译词库」0.3.0 或更新版本。也可以选择「手写翻译批注」。');
-      }
-      // Finish saving to the original paper even if the user switches panels during translation.
-      const save = Promise.resolve(response).then(async result => {
-        const translated = result?.translation?.trim();
-        if (!translated) throw new Error('词库未返回译文，请重新翻译。');
-        const note = [result.phonetic?.trim(), translated].filter(Boolean).join('\n');
-        const asset = await host('saveAsset', {id, createOnly:true, asset:{
-          ...annotation, type:'annotation', style:'wavy', page, text:note,
-        }});
-        window.dispatchEvent(new CustomEvent('paper-reader:translation-saved',{detail:{docId:id,asset}}));
-        return {accepted:true};
-      });
-      pendingTranslations.set(key,save);
-      try { return await save; } finally { pendingTranslations.delete(key); }
+      return {accepted:true};
     }
 
     async function askAgent(ctx, params, isActive) {
@@ -287,7 +272,7 @@ window.__ModuleLoader__.load({
       return {accepted: true};
     }
 
-    function Panel({ ctx, layout, getRoute }) {
+    function Panel({ ctx, layout, getRoute, wordbook }) {
       const frame = React.useRef(null);
       const [doc, setDoc] = React.useState('');
       const [error, setError] = React.useState('');
@@ -348,7 +333,10 @@ window.__ModuleLoader__.load({
             }
             try {
               let value;
-              if (data.method === 'translateSelection') value = await translateSelection(data.params);
+              if (data.method === 'translateSelection') value = translateSelection(wordbook,data.params,target=>{
+                if (active) channel.port1.postMessage({event:'manual-translation',...target});
+                else {rememberLaunch(target);layout.selectPanel(panelId);}
+              });
               else if (data.method === 'readingFullscreen') value = await readingFullscreen(data.params?.enable === true);
               else if (data.method === 'askAgent') value = await askAgent(ctx, data.params, () => active);
               else if (allowedMethods.has(data.method)) {
@@ -376,7 +364,7 @@ window.__ModuleLoader__.load({
           coverWindow(false);
           channel?.port1.close();
         };
-      }, [attempt, ctx, layout, getRoute]);
+      }, [attempt, ctx, layout, getRoute, wordbook]);
 
       if (error) return h('section', { role: 'alert', style: { padding: 24 } },
         h('p', null, '论文阅读页无法载入。' + error),
@@ -399,9 +387,12 @@ window.__ModuleLoader__.load({
 
     function apply(ctx) {
       const getRoute = () => activeRoute(ctx);
+      const wordbook=createWordbookClient(React,(request,{signal,force=false}={})=>
+        host('translate',{...request,force},getRoute(),signal));
+      wordbook.apply(ctx);
       ctx.inject(['uiConversation'], registerPaperNavigation);
       ctx.slots.inject('main', () => ctx.slots.register({ name: 'main', key: panelId },
-        () => h(Panel, { ctx, layout: ctx.layout, getRoute })));
+        () => h(Panel, { ctx, layout: ctx.layout, getRoute, wordbook })));
       ctx.slots.inject('sidebar.panellist', () => ctx.slots.register({
         name: 'sidebar.panellist', id: panelId, order: 26, label: () => '论文阅读',
       }, icon));
