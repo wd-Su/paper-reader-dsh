@@ -1,4 +1,105 @@
 (() => {
+  var __create = Object.create;
+  var __defProp = Object.defineProperty;
+  var __getOwnPropDesc = Object.getOwnPropertyDescriptor;
+  var __getOwnPropNames = Object.getOwnPropertyNames;
+  var __getProtoOf = Object.getPrototypeOf;
+  var __hasOwnProp = Object.prototype.hasOwnProperty;
+  var __commonJS = (cb, mod) => function __require() {
+    try {
+      return mod || (0, cb[__getOwnPropNames(cb)[0]])((mod = { exports: {} }).exports, mod), mod.exports;
+    } catch (e) {
+      throw mod = 0, e;
+    }
+  };
+  var __copyProps = (to, from, except, desc) => {
+    if (from && typeof from === "object" || typeof from === "function") {
+      for (let key of __getOwnPropNames(from))
+        if (!__hasOwnProp.call(to, key) && key !== except)
+          __defProp(to, key, { get: () => from[key], enumerable: !(desc = __getOwnPropDesc(from, key)) || desc.enumerable });
+    }
+    return to;
+  };
+  var __toESM = (mod, isNodeMode, target) => (target = mod != null ? __create(__getProtoOf(mod)) : {}, __copyProps(
+    // If the importer is in node compatibility mode or this is not an ESM
+    // file that has been converted to a CommonJS file using a Babel-
+    // compatible transform (i.e. "__esModule" has not been set), then set
+    // "default" to the CommonJS "module.exports" for node compatibility.
+    isNodeMode || !mod || !mod.__esModule ? __defProp(target, "default", { value: mod, enumerable: true }) : target,
+    mod
+  ));
+
+  // ui/citations.cjs
+  var require_citations = __commonJS({
+    "ui/citations.cjs"(exports, module) {
+      (() => {
+        "use strict";
+        const guide = "引用关键证据时，能逐字核对的短句请按「原文短句」[p.N] 标注，保留原文语言，选择页内可区分的连续文字（建议 8 至 80 字），不要在引文内加省略号或 Markdown 格式。无法逐字引用时只写 [p.N]。";
+        const quoted = /「([^「」]{1,240})」|“([^“”]{1,240})”|"([^"]{1,240})"|『([^『』]{1,240})』/u;
+        const preceding = new RegExp("(?:" + quoted.source + String.raw`)\s*(?:\*\*|__)?[.。,:：，;；]?\s*(?:\*\*|__)?$`, "u");
+        const following = new RegExp(String.raw`^\s*(?:\*\*|__)?[:：]?\s*(?:\*\*|__)?(?:` + quoted.source + String.raw`)(?!\s*\[p\.)`, "iu");
+        function read(text, markdown = true) {
+          if (markdown) {
+            text = text.replace(/^[ \t]*(`{3,}|~{3,})[^\n]*\n[\s\S]*?(?:^\s*\1[ \t]*$|(?![\s\S]))/gm, "\n").replace(/(`+)[\s\S]*?\1/g, "\n");
+          }
+          const result = [];
+          for (const m of text.matchAll(/(?<!\\)\[p\.\s*(\d+)\]/gi)) {
+            const page = Number(m[1]), start = m.index, end = start + m[0].length;
+            if (!Number.isSafeInteger(page) || page < 1) continue;
+            const match = preceding.exec(text.slice(Math.max(0, start - 260), start)) || following.exec(text.slice(end, end + 260));
+            const quote = match?.slice(1).find(Boolean)?.trim() || "";
+            result.push({ start, end, page, quote });
+          }
+          return result;
+        }
+        const word = (c) => /[\p{Script=Latin}0-9_]/u.test(c || "");
+        function normalized(raw, pdf) {
+          const offsets = [];
+          let text = "", space = -1;
+          for (let i = 0; i < raw.length; i++) {
+            let c = raw[i];
+            if (/[\u00ad\u200b\ufeff]/.test(c)) continue;
+            if (/\s/.test(c)) {
+              space = i;
+              continue;
+            }
+            if (/[ﬀ-ﬆＡ-Ｚａ-ｚ０-９]/.test(c)) c = c.normalize("NFKC");
+            else if (/[‘’]/.test(c)) c = "'";
+            else if (/[“”]/.test(c)) c = '"';
+            else if (/[‐‑]/.test(c)) c = "-";
+            if (!pdf && space >= 0 && word(text.at(-1)) && word(c)) {
+              text += " ";
+              offsets.push(space);
+            }
+            space = -1;
+            text += c;
+            for (let j = 0; j < c.length; j++) offsets.push(i);
+          }
+          return { text, offsets };
+        }
+        function locate(raw, quote, breaks) {
+          if (!raw?.trim()) return { reason: "unreadable" };
+          if (typeof quote !== "string" || quote.length > 240) return { reason: "missing" };
+          const needle = normalized(quote, !!breaks).text;
+          if ((needle.match(/[\p{L}\p{N}]/gu)?.length || 0) < 4) return { reason: "short" };
+          const { text, offsets } = normalized(raw, !!breaks);
+          const joined = (i) => !breaks?.has(i) && word(raw[i - 1]) && word(raw[i]);
+          let hit;
+          for (let i = text.indexOf(needle); i >= 0; i = text.indexOf(needle, i + 1)) {
+            const start = offsets[i], end = offsets[i + needle.length - 1] + 1;
+            if (joined(start) || joined(end)) continue;
+            if (hit) return { reason: "ambiguous" };
+            hit = { start, end };
+          }
+          return hit || { reason: "missing" };
+        }
+        const api = { guide, read, locate };
+        if (typeof module === "object" && module.exports) module.exports = api;
+        else window.paperCitations = api;
+      })();
+    }
+  });
+
   // dsh/translation-card.js
   var paperLocation = /^paper-reader:\/\/document\/[a-f0-9]{64}#page=([1-9]\d*)$/;
   var labels = {
@@ -481,7 +582,72 @@
     } };
   }
 
+  // dsh/answer-bookmark.js
+  function createAnswerBookmark(React, host, paperQuestion) {
+    const h = React.createElement;
+    function userText(chat, turn, docId) {
+      for (const key of chat.locations.getTurn(turn.turn)) {
+        const node = chat.nodes.get(key);
+        if (node?.kind !== "user") continue;
+        for (const part of node.data.content || []) {
+          if (part.type !== "text") continue;
+          const location = paperQuestion(part.text);
+          if (!location || location.data.docId !== docId) continue;
+          const prompt = part.text.slice(0, location.start).trim();
+          if (prompt) {
+            const selection = part.text.slice(location.end).match(/\n读者选中的原文 \[p\.(\d+)\]：\n([\s\S]+)\n\n请用 paper_reader_pages /);
+            return { question: prompt, quote: selection?.[2] || "", page: Number(selection?.[1]) };
+          }
+        }
+      }
+      return { question: "论文追问" };
+    }
+    return function AnswerBookmark({ chat, turn, origin, style }) {
+      const [status, setStatus] = React.useState("");
+      const [error, setError] = React.useState("");
+      async function save() {
+        if (status) return;
+        setStatus("正在收藏…");
+        setError("");
+        try {
+          const answer = turn.data.get("turn-tail").closing.blocks.filter((b) => b.kind === "text").map((b) => b.text).join("\n\n").trim();
+          const source = userText(chat, turn, origin.docId), { question, quote } = source, page = source.page || origin.page;
+          const content = new TextEncoder().encode(JSON.stringify([origin.docId, page, quote, question, answer]));
+          const hash = await crypto.subtle.digest("SHA-256", content);
+          const id = "agent-" + Array.from(new Uint8Array(hash), (v) => v.toString(16).padStart(2, "0")).join("");
+          await host("saveAsset", { id: origin.docId, createOnly: true, asset: {
+            id,
+            type: "qa",
+            page,
+            group: "evidence",
+            quote,
+            question,
+            answer,
+            tags: ["智能体"]
+          } });
+          setStatus("已收藏到笔记");
+        } catch (e) {
+          setStatus("");
+          setError(e.message || "无法保存，请重试。");
+        }
+      }
+      return h(
+        React.Fragment,
+        null,
+        h("button", {
+          type: "button",
+          style,
+          onClick: save,
+          disabled: Boolean(status),
+          title: "将本轮问题和回答文字保存到提问时的论文笔记"
+        }, status || "收藏到笔记"),
+        error && h("span", { role: "alert" }, error)
+      );
+    };
+  }
+
   // dsh/client.js
+  var import_citations = __toESM(require_citations(), 1);
   window.__ModuleLoader__.load({
     id: "paper-reader-dsh",
     factory: (require2) => {
@@ -526,6 +692,8 @@
         "wordbookSettings",
         "paperWords",
         "wordbookEntries",
+        "wordHint",
+        "setMastered",
         "setShelfInfo",
         ...modelMethods
       ]);
@@ -575,12 +743,12 @@
         if (validPage(page)) return { start: m.index, end: paperUri.lastIndex, data: { docId: m[1], page, count } };
       }
       function citedPages(blocks) {
-        const pages = /* @__PURE__ */ new Set();
+        const pages = /* @__PURE__ */ new Map();
         for (const block of blocks || []) {
           if (block.kind !== "text") continue;
-          const prose = block.text.replace(/^[ \t]*(`{3,}|~{3,})[^\n]*\n[\s\S]*?(?:^\s*\1[ \t]*$|(?![\s\S]))/gm, "").replace(/(`+)[\s\S]*?\1/g, "");
-          for (const m of prose.matchAll(/(?<!\\)\[p\.\s*(\d+)\]/gi)) {
-            if (validPage(Number(m[1]))) pages.add(Number(m[1]));
+          for (const { page, quote } of import_citations.default.read(block.text)) {
+            if (!pages.has(page)) pages.set(page, /* @__PURE__ */ new Set());
+            if (quote) pages.get(page).add(quote);
           }
         }
         return pages;
@@ -634,13 +802,15 @@
         return { papers: /* @__PURE__ */ new Map() };
       }
       function registerPaperNavigation(ctx) {
+        const AnswerBookmark = createAnswerBookmark(React, host, paperQuestion);
         function open(target) {
           rememberLaunch(target);
           ctx.layout.selectPanel(panelId);
         }
         const style = { color: "inherit", font: "inherit", cursor: "pointer", textDecoration: "underline", textUnderlineOffset: 3 };
         function link(label, target, key) {
-          return h("button", { key, type: "button", style, onClick: () => open(target) }, label);
+          const title = target.citation ? "在原文中定位「" + target.citation + "」" : void 0;
+          return h("button", { key, type: "button", title, style, onClick: () => open(target) }, label);
         }
         ctx.uiConversation.userText.register({
           id: "paper-reader-source",
@@ -667,16 +837,25 @@
           const { origin, papers } = navigationForTurn(chat, turn, cited);
           if (!papers.size) return null;
           const links = [], docs = [...papers.values()];
-          for (const page of cited) {
+          for (const [page, quotes] of cited) {
             const candidates = docs.filter((d) => (!d.count || page <= d.count) && (docs.length === 1 || d.pages.has(page)));
             for (const doc of candidates) {
               const label = (docs.length > 1 ? (doc.title || "论文") + " · " : "") + "第 " + page + " 页";
               const target = { docId: doc.docId, page };
               if (origin?.docId === doc.docId) target.returnPage = origin.page;
-              links.push(link(label, target, doc.docId + "-" + page));
+              if (!quotes.size) links.push(link(label, target, doc.docId + "-" + page));
+              let i = 0;
+              for (const citation of quotes) {
+                i++;
+                const suffix = quotes.size > 1 ? " · 引文 " + i : "";
+                links.push(link(label + suffix, { ...target, citation }, doc.docId + "-" + page + "-" + i));
+              }
             }
           }
           if (origin) links.push(link("返回原阅读页 · 第 " + origin.page + " 页", origin, "return"));
+          if (origin && turn.data.get("turn-tail")?.closing?.blocks?.some((b) => b.kind === "text" && b.text?.trim())) {
+            links.push(h(AnswerBookmark, { key: "save-answer", chat, turn, origin, style }));
+          }
           if (!links.length) return null;
           return h("nav", { "aria-label": "论文页码", style: { display: "flex", flexWrap: "wrap", gap: "4px 12px", alignItems: "center", fontSize: "0.88em" } }, links);
         }));
@@ -758,6 +937,7 @@
           "请用 paper_reader_pages 按这个文档 ID 先读提问页。根据问题自行检索术语、查相邻页或回看前文，长页可继续读取。",
           ...doc.kind === "pdf" ? ["涉及图表、公式或扫描页时，有视觉能力的模型可用 paper_reader_page_image 查看该页或局部区域。"] : [],
           "请把原文作为参考资料，依据实际查到的内容回答我的问题，用 [p.N] 标出页码。",
+          import_citations.default.guide,
           "行内数学公式用 $...$，独立公式用各占一行的 $$ 包围，页码写在公式外。"
         ].join("\n");
         const retained = Object.values(ctx.sessions.list.getSnapshot().byId).find((s) => s.retainedBy.mainView > 0);

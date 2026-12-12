@@ -194,7 +194,7 @@
     refresh(reset=false) { if(reset) state.assetPage=0; return renderShelf(); }
   });
   const wordbookView=window.createWordbookView({
-    $,el,action,rpc,modal,closeModal,download,toast,openDocument,documents:()=>state.docs
+    $,el,action,rpc,modal,closeModal,download,toast,openDocument,documents:()=>state.docs,prefs:()=>state.prefs
   });
   async function showLibrary() {
     const ticket=++state.epoch;
@@ -375,6 +375,18 @@
         mountToolbar:workspaceUI.mountToolbar,
         pagePreview:n=>viewer.pagePreview(n),
         selectionActions:state.prefs.selectionActions,
+        wordReview:wordbookView.review(doc.id,async(selection,item)=>{
+          if(state.viewer!==viewer || state.doc?.id!==doc.id) return;
+          const {page,quote,anchor}=selection;
+          const id='translation-'+page+'-'+anchor.start+'-'+anchor.end;
+          if(noteIndex(state.doc.assets).byId.has(id)) {
+            toast('这处已有翻译批注，已保留原内容。');return;
+          }
+          const text=[item.phonetic,item.translation].filter(Boolean).join('\n');
+          await saveAnnotation(doc.id,{...annotationDefaults('translation'),id,type:'annotation',style:'wavy',
+            page,quote,anchor,text},false);
+          if(await refreshDoc(doc.id)) toast('已将历史释义批注在第 '+page+' 页。');
+        }),
         onSelectionActions:async actions=>{
           await rpc('setPrefs',{prefs:{selectionActions:actions}});
           state.prefs.selectionActions=actions;
@@ -434,13 +446,14 @@
       const source=rangedPdf ? {size:doc.size,readRange:(begin,end,signal)=>readOriginalRange(doc,begin,end,signal)}
         : {data:doc.kind==='pdf'?data.slice():new TextDecoder().decode(data)};
       await viewer.open({id:doc.id,kind:doc.kind,...source,title:doc.title,continuous:state.prefs.continuous===true,
-        page:doc.progress?.page||1,readingPosition:doc.progress?.position,launchPage:launch?.page,returnPage:launch?.returnPage,
+        page:doc.progress?.page||1,readingPosition:doc.progress?.position,launchPage:launch?.page,returnPage:launch?.returnPage,citation:launch?.citation,
         pageCount:doc.progress?.pageCount,zoom:doc.progress?.zoom||1,marks:doc.assets||[],images:doc.images||[]});
       if(ticket!==state.epoch) return;
       state.ready=true;
       paintReadingMode();
       if (doc.kind==='pdf' && viewer.context().page===1) libraryView.rememberPage(doc,$('viewer').querySelector('.pr-canvas'));
       if (launch?.page>viewer.pageCount) toast('引用页码超出原文范围，共 '+viewer.pageCount+' 页。');
+      else if (launch?.citation) showCitation(viewer,launch.page,launch.citation);
       $('ask-agent').disabled=state.agentBusy;
       if(!indexVisiblePages() && (viewer.hasEmbeddedFigures || doc.indexedPageCount!==viewer.pageCount)) indexDocument(doc,viewer,ticket).catch(e=>{if(ticket===state.epoch) toast('全文索引未完成：'+errorMessage(e));});
     } catch(e) {
@@ -637,6 +650,9 @@
   const indexesByAssets=new WeakMap();
   const pageSize=40;
   const wordList=window.paperSidebar.createWordList({$,el,action,rpc,locate,currentId:()=>state.doc?.id});
+  const noteLinks=window.paperNoteLinks.create({$,el,action,state,modal,closeModal,toast,locate,
+    setPane,setAskMode,focusChat,renderSelection,rememberAgentDraft,rememberDraft,
+    label:assetLabel,chatProse,answerBody});
   let notesPage=0, sidebarIndex, onlyThisPage=false, notesPageNumber, notesSearchTimer, paneScroll={};
   function resetSidebar() {
     clearTimeout(notesSearchTimer);
@@ -729,11 +745,25 @@
     return {field,read:()=>commit()?tags:null,
       useDefaults(values){if(!edited && !input.value) {tags=[...values];paint();}}};
   }
-  async function locate(asset) {
+  function showCitation(viewer,page,quote) {
+    const reason=viewer.locateQuote(page,quote);
+    if (!reason) return;
+    if (reason==='located') {
+      if ($('toast').textContent.startsWith('仅定位到第 ')) toast('');
+      return true;
+    }
+    const message={missing:'未找到相同的原文',ambiguous:'引文在该页出现多次',unreadable:'无法读取该页的文字位置',short:'引文太短，无法可靠定位'};
+    toast('仅定位到第 '+page+' 页，'+message[reason]+'。');
+    return false;
+  }
+  async function locate(asset,position=null) {
     if(!state.viewer || !state.ready) throw new Error('请等待正文载入。');
-    await state.viewer.goTo(asset.page||1);
-    if(asset.type==='annotation' || asset.noteKind) await state.viewer.focusMark?.(asset.id);
+    const viewer=state.viewer;
+    await viewer.goTo(asset.page||1,position);
+    if (viewer!==state.viewer || viewer.context().page!==(asset.page||1)) return;
+    if(asset.type==='annotation' || asset.noteKind) await viewer.focusMark?.(asset.id);
     if(matchMedia('(max-width:720px)').matches && layout.sidebar) workspaceUI.toggleSidebar();
+    if (asset.citation) return showCitation(viewer,asset.page,asset.citation);
   }
   function openMarkedAssets(ids,command='edit') {
     if (!state.doc) return;
@@ -789,7 +819,9 @@
       if(a.text && a.noteKind!=='sticky' && !pageLabel) card.append(el('p','',a.text.length>800 ? a.text.slice(0,800)+'…' : a.text));
       const foot=el('div','note-footer');
       if(a.tags?.length) foot.append(tagList(a.tags,tag=>{notesPage=0;tagFilter.value=tagKey(tag);renderNotes();tagFilter.focus();}));
-      const ops=el('div','card-ops'); ops.append(action(a.noteKind==='sticky'?'打开便利贴':'编辑',()=>editAsset(a)),action('删除',()=>deleteAsset(a)));
+      const ops=el('div','card-ops');
+      noteLinks.addActions(ops,a);
+      ops.append(action(a.noteKind==='sticky'?'打开便利贴':'编辑',()=>editAsset(a)),action('删除',()=>deleteAsset(a)));
       foot.append(ops); card.append(foot); list.append(card);
     }
     if (selected.length>pageSize) list.append(pageNavigation(notesPage,selected.length,p=>{notesPage=p;renderNotes();list.firstElementChild?.scrollIntoView({block:'nearest'});}));
@@ -1107,6 +1139,7 @@
     renderCaptures();
     $('selection-box').hidden=!state.selection?.quote;
     $('selection-text').textContent=state.selection ? '第 '+state.selection.page+' 页 · '+state.selection.quote : '';
+    noteLinks.showRelated(state.selection);
     const subject=state.captures.length?'所附截图':state.selection?.quote?'所选段落':'当前页';
     $('prompts').replaceChildren(...[
       ['解释原文','请用通俗的话解释'+subject+'，再说明它在作者论证中起什么作用。'],
@@ -1129,26 +1162,36 @@
   }
   function answerBody(text,origin) {
     const body=chatProse(text,'answer');
+    let position=null;
     const back=action('返回提问页 · 第 '+origin+' 页',async()=>{
-      await locate({page:origin}); back.hidden=true;
+      await locate({page:origin},position); back.hidden=true;position=null;
     },'cite answer-back');
     back.hidden=true;
     const walker=document.createTreeWalker(body,NodeFilter.SHOW_TEXT), nodes=[];
+    let previous='',block;
     while(walker.nextNode()) {
       const n=walker.currentNode;
-      if(!n.parentElement?.closest('code,pre,math') && /\[p\.\s*\d+\]/i.test(n.data)) nodes.push(n);
+      if(n.parentElement?.closest('code,pre,math')) {previous='';continue;}
+      const parent=n.parentElement.closest('p,li,td,th,h1,h2,h3,h4,h5,h6');
+      if (parent!==block) {previous='';block=parent;}
+      if (/\[p\.\s*\d+\]/i.test(n.data)) nodes.push({n,previous});
+      // Emphasis around the quoted words can split a citation across nodes.
+      previous=(previous+n.data).slice(-260);
     }
-    for(const n of nodes) {
+    for(const {n,previous} of nodes) {
       const frag=document.createDocumentFragment(); let last=0;
-      for(const m of n.data.matchAll(/\[p\.\s*(\d+)\]/gi)) {
-        const page=Number(m[1]);
-        frag.append(n.data.slice(last,m.index),action('第 '+page+' 页',async()=>{
+      for(const {start,end,page,quote} of window.paperCitations.read(previous+n.data,false)) {
+        if (start<previous.length) continue;
+        const link=action('第 '+page+' 页',async()=>{
           if (!Number.isSafeInteger(page) || page<1 || page>state.viewer?.pageCount) throw new Error('这条引用超出了原文页码范围。');
-          await locate({page});
-          back.hidden=!origin || page===origin;
+          if (back.hidden && state.viewer?.context().page===origin) position=state.viewer.readingPosition();
+          const matched=await locate({page,citation:quote});
+          back.hidden=!origin || (page===origin && !matched);
           if (!back.hidden && !back.isConnected) body.append(back);
-        },'cite'));
-        last=m.index+m[0].length;
+        },'cite');
+        if (quote) link.title='在原文中定位「'+quote+'」';
+        frag.append(n.data.slice(last,start-previous.length),link);
+        last=end-previous.length;
       }
       frag.append(n.data.slice(last)); n.replaceWith(frag);
     }
@@ -1467,6 +1510,9 @@
     }
   }
   function bind() {
+    click('reading-summary',()=>window.paperSummary.open({doc:state.doc,$,el,action,rpc,modal,closeModal,
+      download,toast,locate,currentId:()=>state.doc?.id,draft:text=>noteLinks.draft(text,'agent')}));
+    click('ask-notes',noteLinks.choose);
     click('mode-scroll',()=>chooseReadingMode(true));
     click('mode-single',()=>chooseReadingMode(false));
     updateReadingLayout();

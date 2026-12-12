@@ -1,4 +1,6 @@
 import { createWordbookClient } from './translation-card.js';
+import { createAnswerBookmark } from './answer-bookmark.js';
+import citations from '../ui/citations.cjs';
 
 window.__ModuleLoader__.load({
   id: 'paper-reader-dsh',
@@ -12,7 +14,7 @@ window.__ModuleLoader__.load({
       'saveAsset', 'removeAsset', 'restoreAssetState', 'newThread', 'deleteThread', 'exportMarkdown', 'backup', 'restore',
       'getPrefs','setPrefs','getGroups','saveGroup','renameDoc','deleteDoc','searchAssets', 'indexPages', 'readPages', 'readerAsset',
       'beginImage','saveImage','readImage', 'beginPdfExport','readPdfExport','finishPdfExport',
-      'wordbookSettings','paperWords','wordbookEntries','setShelfInfo', ...modelMethods
+      'wordbookSettings','paperWords','wordbookEntries','wordHint','setMastered','setShelfInfo', ...modelMethods
     ]);
 
     function activeRoute(ctx) {
@@ -59,14 +61,12 @@ window.__ModuleLoader__.load({
       if (validPage(page)) return {start:m.index, end:paperUri.lastIndex, data:{docId:m[1], page, count}};
     }
     function citedPages(blocks) {
-      const pages = new Set();
+      const pages = new Map();
       for (const block of blocks || []) {
         if (block.kind !== 'text') continue;
-        // A page token used as a code example is not a citation.
-        const prose = block.text.replace(/^[ \t]*(`{3,}|~{3,})[^\n]*\n[\s\S]*?(?:^\s*\1[ \t]*$|(?![\s\S]))/gm, '')
-          .replace(/(`+)[\s\S]*?\1/g, '');
-        for (const m of prose.matchAll(/(?<!\\)\[p\.\s*(\d+)\]/gi)) {
-          if (validPage(Number(m[1]))) pages.add(Number(m[1]));
+        for (const {page,quote} of citations.read(block.text)) {
+          if (!pages.has(page)) pages.set(page,new Set());
+          if (quote) pages.get(page).add(quote);
         }
       }
       return pages;
@@ -121,13 +121,15 @@ window.__ModuleLoader__.load({
       return {papers:new Map()};
     }
     function registerPaperNavigation(ctx) {
+      const AnswerBookmark=createAnswerBookmark(React,host,paperQuestion);
       function open(target) {
         rememberLaunch(target);
         ctx.layout.selectPanel(panelId);
       }
       const style = {color:'inherit',font:'inherit',cursor:'pointer',textDecoration:'underline',textUnderlineOffset:3};
       function link(label, target, key) {
-        return h('button', {key, type:'button', style, onClick:()=>open(target)}, label);
+        const title=target.citation ? '在原文中定位「'+target.citation+'」' : undefined;
+        return h('button', {key, type:'button', title, style, onClick:()=>open(target)}, label);
       }
       ctx.uiConversation.userText.register({
         id:'paper-reader-source', order:20,
@@ -150,16 +152,25 @@ window.__ModuleLoader__.load({
         const {origin,papers}=navigationForTurn(chat,turn,cited);
         if (!papers.size) return null;
         const links = [], docs = [...papers.values()];
-        for (const page of cited) {
+        for (const [page,quotes] of cited) {
           const candidates = docs.filter(d=>(!d.count || page<=d.count) && (docs.length===1 || d.pages.has(page)));
           for (const doc of candidates) {
             const label = (docs.length>1 ? (doc.title || '论文')+' · ' : '')+'第 '+page+' 页';
             const target = {docId:doc.docId,page};
             if (origin?.docId===doc.docId) target.returnPage=origin.page;
-            links.push(link(label,target,doc.docId+'-'+page));
+            if (!quotes.size) links.push(link(label,target,doc.docId+'-'+page));
+            let i=0;
+            for (const citation of quotes) {
+              i++;
+              const suffix=quotes.size>1 ? ' · 引文 '+i : '';
+              links.push(link(label+suffix,{...target,citation},doc.docId+'-'+page+'-'+i));
+            }
           }
         }
         if (origin) links.push(link('返回原阅读页 · 第 '+origin.page+' 页',origin,'return'));
+        if (origin && turn.data.get('turn-tail')?.closing?.blocks?.some(b=>b.kind==='text' && b.text?.trim())) {
+          links.push(h(AnswerBookmark,{key:'save-answer',chat,turn,origin,style}));
+        }
         if (!links.length) return null;
         return h('nav', { 'aria-label':'论文页码', style:{display:'flex',flexWrap:'wrap',gap:'4px 12px',alignItems:'center',fontSize:'0.88em'} }, links);
       }));
@@ -236,6 +247,7 @@ window.__ModuleLoader__.load({
         '请用 paper_reader_pages 按这个文档 ID 先读提问页。根据问题自行检索术语、查相邻页或回看前文，长页可继续读取。',
         ...(doc.kind === 'pdf' ? ['涉及图表、公式或扫描页时，有视觉能力的模型可用 paper_reader_page_image 查看该页或局部区域。'] : []),
         '请把原文作为参考资料，依据实际查到的内容回答我的问题，用 [p.N] 标出页码。',
+        citations.guide,
         '行内数学公式用 $...$，独立公式用各占一行的 $$ 包围，页码写在公式外。'
       ].join('\n');
       const retained = Object.values(ctx.sessions.list.getSnapshot().byId).find(s => s.retainedBy.mainView > 0);

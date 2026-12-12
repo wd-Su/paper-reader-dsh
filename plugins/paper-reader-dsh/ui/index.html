@@ -12,6 +12,8 @@
   <link rel="stylesheet" href="./selection.css">
   <link rel="stylesheet" href="./navigation.css">
   <link rel="stylesheet" href="./wordbook.css">
+  <link rel="stylesheet" href="./summary.css">
+  <link rel="stylesheet" href="./note-links.css">
 </head>
 <body>
   <header class="topbar">
@@ -68,12 +70,18 @@
             <button type="button" data-scope="chat" aria-pressed="false">聊天</button>
             <button type="button" data-scope="all" aria-pressed="false">全部</button>
           </div>
+          <select id="wordbook-review" aria-label="复习状态">
+            <option value="all">全部状态</option><option value="pending">待复习</option><option value="mastered">已掌握</option>
+          </select>
           <div class="vocab-commands">
             <button id="wordbook-refresh" class="quiet" type="button">刷新</button>
             <button id="wordbook-export" class="secondary" type="button" disabled>导出 CSV</button>
           </div>
         </div>
-        <p id="wordbook-status" class="meta" role="status"></p>
+        <div class="vocab-info">
+          <p id="wordbook-status" class="meta" role="status"></p>
+          <label><input id="wordbook-hints" type="checkbox" checked>选词时提示历史释义</label>
+        </div>
         <div id="wordbook-results"></div>
         <nav id="wordbook-paging" aria-label="全局词库分页" hidden>
           <button id="wordbook-prev" class="quiet" type="button">上一批</button>
@@ -106,6 +114,7 @@
         </div>
         <button id="history-undo" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m8 5-5 5 5 5M3 10h11a6 6 0 0 1 0 12"/></svg>撤销<span>Ctrl Z</span></button>
         <button id="history-redo" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m16 5 5 5-5 5m5-5H10a6 6 0 0 0 0 12"/></svg>重做<span>Ctrl Y</span></button>
+        <button id="reading-summary"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 3h14v18H5zM9 8h6m-6 4h6m-6 4h3"/></svg>阅读总结</button>
         <button id="manage-doc"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m4 16 12-12 4 4-12 12H4zM13 7l4 4"/></svg>管理论文</button>
         <button id="export-menu"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4"/></svg>导出与备份</button>
       </div>
@@ -124,6 +133,7 @@
             <button id="new-note" class="quiet small"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 4H4a1 1 0 0 0-1 1v11a1 1 0 0 0 1 1h11a1 1 0 0 0 1-1v-6M8 12l1-3 7-7 2 2-7 7z"/></svg>写笔记</button>
             <button id="new-bookmark" class="quiet small">加书签</button>
             <button id="note-groups" class="quiet small">管理分类</button>
+            <button id="ask-notes" class="quiet small" title="选择多条笔记生成提问草稿">多选提问</button>
           </div>
           <div class="notebook-search">
             <input type="search" maxlength="120" id="asset-query" placeholder="搜索本篇笔记" aria-label="搜索本篇笔记">
@@ -171,7 +181,7 @@
           <div id="turns" class="turns" aria-live="polite"></div>
           <form id="ask-form">
             <div id="question-materials">
-              <div id="selection-box" hidden><div class="line-head"><strong>已选原文</strong><button id="clear-selection" type="button" class="quiet small">移除</button></div><blockquote id="selection-text"></blockquote></div>
+              <div id="selection-box" hidden><div class="line-head"><strong>已选原文</strong><button id="clear-selection" type="button" class="quiet small">移除</button></div><blockquote id="selection-text"></blockquote><div id="selection-answers" hidden></div></div>
               <section id="captures-box" aria-label="本次提问的截图" hidden>
                 <div class="line-head"><strong>已附截图 <span id="capture-count"></span></strong><button id="choose-image-model" type="button" class="quiet small">图片模型</button></div>
                 <div id="capture-list" class="capture-list"></div>
@@ -199,6 +209,7 @@
   <script src="./prose.js" defer></script>
   <script src="./pdf-figures.js" defer></script>
   <script src="./page-text.cjs" defer></script>
+  <script src="./citations.cjs" defer></script>
   <script src="./pdf-range.cjs" defer></script>
   <script src="./asset-tags.cjs" defer></script>
   <script src="./color-palette.js" defer></script>
@@ -216,6 +227,8 @@
   <script src="./sidebar.js" defer></script>
   <script src="./history.js" defer></script>
   <script src="./wordbook.js" defer></script>
+  <script src="./summary.js" defer></script>
+  <script src="./note-links.js" defer></script>
   <script src="./workspace.js" defer></script>
   <script src="./app.js" defer></script>
 </body>

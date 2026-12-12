@@ -282,6 +282,7 @@
     let figuresByPage=new Map(), visibleFigures=[], mdFigures=null, pointerStart=null, focusTimer;
     const linkHistory=[], legacyStickyLinks=new Map();
     let linkNavigation=0, arrivalTimer;
+    let citation=null,citationTimer;
     const signal = new AbortController();
     const navigation=window.paperNavigation?.create({
       ui,signal:signal.signal,run,closePanels,goTo,
@@ -536,6 +537,46 @@
         const match=resolvedSearchRange(hits[hitIndex],layer);
         if (match) drawBoxes(selectionRects(match,pageBox),'pr-hit',null,null,null,overlay);
       }
+      if (citation?.page===number) {
+        const range=offsetsToRange(layer,citation.start,citation.end);
+        drawBoxes(selectionRects(range,pageBox),'pr-citation',null,null,null,overlay);
+      }
+    }
+    function clearCitation() {
+      if (!citation) return;
+      clearTimeout(citationTimer);citation=null;
+      overlay?.querySelectorAll('.pr-citation').forEach(box=>box.remove());
+    }
+    function locateQuote(n,quote) {
+      if (disposed || !pageReady || page!==n || !layer) return;
+      clearCitation();
+      // PDF.js emits <br> separately. They delimit words, but don't count
+      // towards the UTF-16 offsets used by the DOM or existing annotations.
+      const breaks=new Set();
+      if (doc.kind==='pdf') {
+        let offset=0;
+        const walker=document.createTreeWalker(layer,NodeFilter.SHOW_ELEMENT|NodeFilter.SHOW_TEXT);
+        for (let node=walker.nextNode();node;node=walker.nextNode()) {
+          if (node.nodeType===Node.TEXT_NODE) offset+=node.length;
+          else if (node.tagName==='BR') breaks.add(offset);
+        }
+      }
+      const match=window.paperCitations.locate(layer.textContent,quote,breaks);
+      if (match.reason) return match.reason;
+      const sheet=ui.sheet.getBoundingClientRect();
+      const rects=selectionRects(offsetsToRange(layer,match.start,match.end),sheet);
+      if (!rects.length) return 'unreadable';
+      citation={...match,page};
+      drawBoxes(rects,'pr-citation');
+      const first=overlay.querySelector('.pr-citation').getBoundingClientRect(),view=ui.stage.getBoundingClientRect();
+      const dx=first.left<view.left || first.right>view.right ?
+        first.left-view.left-Math.max(16,(ui.stage.clientWidth-first.width)/2) : 0;
+      // Keep the beginning of a page in view for quotes near the top, even
+      // when the preceding sheet is mounted in continuous mode.
+      const dy=Math.max(sheet.top-readingOrigin().y,first.top-view.top-ui.stage.clientHeight*.3);
+      ui.stage.scrollBy(dx,dy);flow?.retainPage();progress();
+      citationTimer=setTimeout(clearCitation,5500);
+      return 'located';
     }
     function resolvedSearchRange(hit,layer) {
       const normalized=normalizedText(layer.textContent), found=matchOffsets(normalized.clean,needle);
@@ -1029,6 +1070,7 @@
       if (item.disposed || !item.ready || disposed) return;
       const changing=ui.sheet!==item.sheet;
       if (changing) {
+        clearCitation();
         closeContextMenu();clearSelection();ui.sheet.classList.remove('pr-over-figure');
         delete ui.sheet.dataset.r;ui.sheet=item.sheet;ui.sheet.dataset.r='sheet';
         positionNotes?.setSheet(ui.sheet);inkNotes?.setSheet(ui.sheet);capture?.setSheet(ui.sheet);
@@ -1073,6 +1115,7 @@
     }
     async function goTo(n,position=null) {
       if (!count) return;
+      clearCitation();
       const target=clamp(Math.round(Number(n)||1),1,count);
       if (target===page && pageReady && !position) return;
       page=target;currentText='';await render(true,null,position);progress();
@@ -1240,6 +1283,7 @@
     listen(ui.linkBack,'click',run(async()=>{
       const saved=linkHistory.pop();
       if(!saved) return;
+      clearCitation();
       const ticket=version, nav=++linkNavigation;
       if (page!==saved.page || zoom!==saved.zoom || !pageReady) {
         page=saved.page;zoom=saved.zoom;await render();progress();
@@ -1247,7 +1291,7 @@
       if(ticket!==version || nav!==linkNavigation || page!==saved.page) return;
       if (saved.position || continuous) restorePosition(saved.position || {x:0,y:0});
       else ui.stage.scrollTo(saved.left,saved.top);
-      progress();
+      flow?.retainPage();progress();
       refreshControls();ui.stage.focus({preventScroll:true});
     }));
     function closePanels() {
@@ -1336,6 +1380,7 @@
     });
     observer.observe(ui.stage);
     async function open(input) {
+      clearCitation();
       const ticket=++version;++searchVersion;++linkNavigation;linkHistory.length=0;legacyStickyLinks.clear();cancelRender();
       figureViewer?.reset(); mdFigures?.destroy();mdFigures=null;figuresByPage=new Map();visibleFigures=[];
       const previous=loading;loading=null;pdf=null;doc=null;
@@ -1379,14 +1424,15 @@
       let position=input.readingPosition;
       if (Number.isSafeInteger(input.launchPage) && input.launchPage>=1 && input.launchPage<=count) {
         page=input.launchPage;
-        if (Number.isSafeInteger(input.returnPage) && input.returnPage>=1 && input.returnPage<=count && input.returnPage!==page)
+        if (Number.isSafeInteger(input.returnPage) && input.returnPage>=1 && input.returnPage<=count && (input.returnPage!==page || input.citation))
           linkHistory.push({page:input.returnPage,zoom,left:0,top:0,position:input.returnPage===input.page?position:null});
-        position=null;
+        if (page!==input.page || input.returnPage) position=null;
       }
       resizeWidth=ui.stage.clientWidth;
       await render(true,null,position);if (ticket===version) progress();
     }
     function destroy() {
+      clearCitation();
       disposed=true;++version;++searchVersion;cancelRender();signal.abort();observer.disconnect();
       figureViewer?.destroy();mdFigures?.destroy();figuresByPage.clear();clearTimeout(focusTimer);
       clearTimeout(resizeTimer);clearTimeout(arrivalTimer);loading?.destroy().catch(()=>{});doc=null;
@@ -1395,7 +1441,7 @@
     refreshControls();
     setGroups(callbacks.groups || window.paperAssetTags.builtinGroups);
     return {open,goTo,focusMark,setDefaultMarkStyle,setGroups,setMarks(value){indexMarks(value);refreshControls();paint();},
-      setContinuous,get continuous(){return continuous;},pagePreview,
+      setContinuous,get continuous(){return continuous;},pagePreview,locateQuote,readingPosition,
       pageText,getPageText:pageText,getPageCount:()=>count,get pageCount(){return count;},
       get hasEmbeddedFigures(){return !!mdFigures?.hasEmbedded;},
       context:()=>({page,text:currentText,selection}),destroy};

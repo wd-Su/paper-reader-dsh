@@ -1,8 +1,8 @@
 # 在 GitHub 发布论文阅读器
 
-本仓库有两个独立版本的插件。阅读器使用 `paper-reader-dsh-v版本号` 标签，独立翻译插件可使用 `dsh-wordbook-v版本号`。本次发布阅读器 0.17.0。
+本仓库有两个独立版本的插件。阅读器使用 `paper-reader-dsh-v版本号` 标签，独立翻译插件可使用 `dsh-wordbook-v版本号`。本次发布阅读器 0.18.0。
 
-本项目的远程为 [wd-Su/paper-reader-dsh](https://github.com/wd-Su/paper-reader-dsh)，SSH 地址为 `git@github.com:wd-Su/paper-reader-dsh.git`。已有仓库直接阅读下方「后续」部分。
+本项目的远程为 [wd-Su/paper-reader-dsh](https://github.com/wd-Su/paper-reader-dsh)，SSH 地址为 `git@github.com:wd-Su/paper-reader-dsh.git`。已有仓库直接阅读[后续更新](#后续更新)。
 
 ## 第一次建仓
 
@@ -37,30 +37,30 @@ $owner = Read-Host "GitHub 用户名或组织名"
 git remote add origin "https://github.com/$owner/paper-reader-dsh.git"
 git remote -v
 git push -u origin main
-git push origin paper-reader-dsh-v0.17.0
+git push origin paper-reader-dsh-v0.18.0
 ```
 
 绑定只需做一次。若已存在 `origin`，请先核对 `git remote -v`。地址正确可跳过添加远程的命令，确认要换地址才执行 `git remote set-url origin "https://github.com/$owner/paper-reader-dsh.git"`。首次 HTTPS 推送可按 Git Credential Manager 的浏览器提示登录。若提示远程已有提交，先检查分支差异，不要强制覆盖。
 
 参考 [GitHub 导入本地仓库](https://docs.github.com/en/migrations/importing-source-code/using-the-command-line-to-import-source-code/adding-locally-hosted-code-to-github) 和 [Git 凭据管理](https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/caching-your-github-credentials-in-git)。
 
-## 发布 v0.17.0
+## 发布 v0.18.0
 
 1. 进入 GitHub 仓库的 **Releases**。首次点击 **Create a new release**，以后使用 **Draft a new release**。
-2. 在 **Choose a tag** 选择刚推送的 `paper-reader-dsh-v0.17.0`。使用现有标签即可。
-3. 在 **Release title** 填写 **论文阅读器 v0.17.0 · 连续阅读、批注撤销与全局词库**。
-4. 在描述框粘贴 [Release 正文](releases/paper-reader-dsh-v0.17.0.md)。在 GitHub 上可打开该文件的 Raw 视图复制 Markdown。
-5. 拖入 `output/v0.17.0/` 的三个文件。Windows 用户使用 `paper-reader-dsh-0.17.0-win32-x64.zip`，`paper-reader-dsh-0.17.0.tgz` 供自行安装依赖，`SHA256SUMS.txt` 用来核对下载。
+2. 在 **Choose a tag** 选择刚推送的 `paper-reader-dsh-v0.18.0`。使用现有标签即可。
+3. 在 **Release title** 填写 **论文阅读器 v0.18.0 · AI 原文定位、生词复习与阅读总结**。
+4. 在描述框粘贴 [Release 正文](releases/paper-reader-dsh-v0.18.0.md)。在 GitHub 上可打开该文件的 Raw 视图复制 Markdown。
+5. 拖入 `output/v0.18.0/` 的三个文件。Windows 用户使用 `paper-reader-dsh-0.18.0-win32-x64.zip`，`paper-reader-dsh-0.18.0.tgz` 供自行安装依赖，`SHA256SUMS.txt` 用来核对下载。
 6. 可先 **Save draft** 检查标题、描述及附件。正式发布时不勾选 **Set as a pre-release**，确认无误后点 **Publish release**。发布后复制 Release 页面链接分享给用户。
 
 推送标签不会自动上传附件。本仓库不需要 npm 账号，也不需要执行 `npm publish`。详见 [GitHub 管理 Releases](https://docs.github.com/en/repositories/releasing-projects-on-github/managing-releases-in-a-repository)。
 
 ## 后续更新
 
-以下示例以 0.17.1 为例。先完成源码修改，更新 README 和版本对应的发行说明。用 Windows x64 的 Node.js 22.13+、Python 3.12+ 在仓库根目录执行。
+以下示例以 0.18.1 为例。先完成源码修改，更新 README 和版本对应的发行说明。用 Windows x64 的 Node.js 22.13+、Python 3.12+ 在仓库根目录执行。
 
 ```powershell
-npm --prefix plugins/paper-reader-dsh version 0.17.1 --no-git-tag-version
+npm --prefix plugins/paper-reader-dsh version 0.18.1 --no-git-tag-version
 npm ci --prefix plugins/paper-reader-dsh
 npm run build
 npm test
@@ -69,16 +69,16 @@ python plugins/paper-reader-dsh/test/native-release.py
 git status -sb
 ```
 
-最后的桌面测试需要已安装 DSH、Playwright、PyMuPDF 和 psutil。它会在临时目录解压本次 ZIP，检查校验值和源码一致性，并在隔离的 DSH 实例打开示例 PDF。按[开发交接](../plugins/paper-reader-dsh/开发交接.md)补跑受影响的专项。用 `Get-FileHash -Algorithm SHA256 .\output\v0.17.1\*.zip` 可单独核对 ZIP 校验值。确认测试结果和变更清单无误后，只暂存本次需要发布的文件。
+最后的桌面测试需要已安装 DSH、Playwright、PyMuPDF 和 psutil。它会在临时目录解压本次 ZIP，检查校验值和源码一致性，并在隔离的 DSH 实例打开示例 PDF。按[开发交接](../plugins/paper-reader-dsh/开发交接.md)补跑受影响的专项。用 `Get-FileHash -Algorithm SHA256 .\output\v0.18.1\*.zip` 可单独核对 ZIP 校验值。确认测试结果和变更清单无误后，只暂存本次需要发布的文件。
 
 ```powershell
-git add -- README.md plugins/paper-reader-dsh docs/releases/paper-reader-dsh-v0.17.1.md
+git add -- README.md plugins/paper-reader-dsh docs/github-release.md docs/releases/paper-reader-dsh-v0.18.1.md
 git diff --cached --stat
 git diff --cached --check
-git commit -m "Release paper-reader-dsh 0.17.1"
-git tag -a paper-reader-dsh-v0.17.1 -m "Paper Reader 0.17.1"
+git commit -m "Release paper-reader-dsh 0.18.1"
+git tag -a paper-reader-dsh-v0.18.1 -m "Paper Reader 0.18.1"
 git push origin main
-git push origin paper-reader-dsh-v0.17.1
+git push origin paper-reader-dsh-v0.18.1
 ```
 
 在 GitHub 选择对应的新标签，再上传新目录中的附件。已发布版本需要修复时，请递增版本号并创建新标签。

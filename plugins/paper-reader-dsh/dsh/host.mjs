@@ -10,7 +10,7 @@ import { previewQuestion, answerQuestion } from '../src/ai.mjs';
 import { receiveDesk } from '../src/handoff.mjs';
 import { availableImageModels, modelContext } from './model.mjs';
 import { createWordbook } from '../src/wordbook/service.mjs';
-import { paperWords, wordbookEntries } from '../src/wordbook/paper-words.mjs';
+import { paperWords, wordbookEntries, wordHint, setMastered } from '../src/wordbook/paper-words.mjs';
 
 export const name='paper-reader-dsh';
 export const inject=['connection','tools','llm','agentDefaultModel'];
@@ -21,11 +21,11 @@ const panelMethods=new Set([
   'saveAsset','removeAsset','restoreAssetState','newThread','deleteThread','exportMarkdown','backup','restore',
   'getPrefs','setPrefs','getGroups','saveGroup','renameDoc','deleteDoc','searchAssets','indexPages','readPages','beginImage','saveImage','readImage'
 ]);
-const styles=['style.css','reader.css','workspace.css','library.css','sidebar.css','selection.css','navigation.css','wordbook.css'];
+const styles=['style.css','reader.css','workspace.css','library.css','sidebar.css','selection.css','navigation.css','wordbook.css','summary.css','note-links.css'];
 const scripts=['bridge.js','vendor/notes/markdown-it.js','vendor/notes/katex.js','vendor/notes/texmath.js',
-  'prose.js','pdf-figures.js','page-text.cjs','pdf-range.cjs','asset-tags.cjs','color-palette.js',
+  'prose.js','pdf-figures.js','page-text.cjs','citations.cjs','pdf-range.cjs','asset-tags.cjs','color-palette.js',
   'mark-geometry.cjs','markdown-figures.js','figure-viewer.js','capture.js','position-notes.js','ink-notes.js',
-  'selection.js','continuous.js','navigation.js','reader.js','library.js','sidebar.js','history.js','wordbook.js','workspace.js','app.js'];
+  'selection.js','continuous.js','navigation.js','reader.js','library.js','sidebar.js','history.js','wordbook.js','summary.js','note-links.js','workspace.js','app.js'];
 const files=['index.html',...styles,...scripts];
 async function renderPanel() {
   const [template,...sources] = await Promise.all(files.map(n=>readFile(new URL(n,uiRoot),'utf8')));
@@ -85,7 +85,7 @@ export function readerTools() {
         return {groups,papers:rows.filter(r=> !query || r.title.toLowerCase().includes(query.toLowerCase()))
           .slice(0,60).map(({id,title,progress,assetCount,turnCount})=>({id,title,progress,assetCount,turnCount}))};
       }),
-    tool('paper_reader_pages','按需读取阅读库中保存的原件，阅读器关闭后也可使用。页码从 1 开始，按页、相邻页或关键词查找原文，用 [p.N] 标注依据。检索一次最多检查 48 页，nextPage 非空可从该页继续；长页用同一 page 和 nextOffset（省略 query）续读。',
+    tool('paper_reader_pages','按需读取阅读库中保存的原件，阅读器关闭后也可使用。页码从 1 开始，按页、相邻页或关键词查找原文，用 [p.N] 标注依据。能逐字核对的关键原文请用「原文短句」[p.N]，便于定位。检索一次最多检查 48 页，nextPage 非空可从该页继续。长页用同一 page 和 nextOffset（省略 query）续读。',
       {docId:text('阅读库文档 ID'),page:number('要读取的起始页（不填为第 1 页）'),query:text('可选的正文关键词，按原文语言查找'),
         offset:number('可选，起始页内的字符起点'),limit:number('返回页数 1～4，默认 4')},['docId'],agentPages),
     tool('paper_reader_find_notes','按内容、分类或自定义标签查找已保存的阅读记录，返回论文题名、页码及笔记。',
@@ -131,9 +131,9 @@ export function apply(ctx) {
         const {configFile,storageDir}=await wordbook.settings();
         return json({value:{configFile,storageDir}});
       }
-      if (method==='paperWords' || method==='wordbookEntries') {
+      if (['paperWords','wordbookEntries','wordHint','setMastered'].includes(method)) {
         const {storageDir}=await wordbook.settings();
-        const read=method==='paperWords'?paperWords:wordbookEntries;
+        const read={paperWords,wordbookEntries,wordHint,setMastered}[method];
         return json({value:await read(storageDir,params,request.signal)});
       }
       if (method==='translate') {

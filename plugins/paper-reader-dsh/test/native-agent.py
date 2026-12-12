@@ -16,7 +16,7 @@ from playwright.sync_api import expect
 QUESTION = "How does equation 2 use the baseline?"
 START = "Equation 2 compares against the baseline."
 SECRET = "The baseline was 37.625 units."
-ANSWER = "The measured baseline was 37.625 units [p.2]."
+ANSWER = "The paper states 「"+SECRET+"」 [p.2]."
 MATH_START = ANSWER + "\n\n" + r"**Baseline** $x_i^2$ and \(\alpha + \beta\)." + "\n\n$$\n" + r"\fr"
 MATH_END = r"""ac{a}{b}
 $$
@@ -40,6 +40,9 @@ PATH_EVIDENCE = "The final ratio was 0.71328."
 PATH_ANSWER = "The final ratio was 0.71328 [p.2]."
 FOLLOWUP = "Which page gave that number again?"
 FOLLOWUP_ANSWER = "The baseline is on [p.2]."
+QUICK = "Can I revisit the highlighted finding?"
+QUICK_ANSWER = ('「A **unique finding** near the end」[p.1]. “Repeated phrase” [p.1]. '
+                '「Only on the other page」[p.1]. Invalid [p.2].')
 
 
 class LocalAgent(BaseHTTPRequestHandler):
@@ -63,7 +66,10 @@ class LocalAgent(BaseHTTPRequestHandler):
         tool = None
         args = {}
         path_start = next((i for i,m in enumerate(messages) if m.get("role")=="user" and self.server.path_question in str(m.get("content"))), None)
-        if path_start is not None:
+        if QUICK in history:
+            self.server.quick_prompt=json.dumps(req,ensure_ascii=False)
+            reply=QUICK_ANSWER
+        elif path_start is not None:
             # Only consider this question's evidence. The previous turn has a different paper and answer.
             sequence = messages[path_start:]
             results = [str(m.get("content")) for m in sequence if m.get("role")=="tool" or
@@ -150,11 +156,15 @@ def exercise(page, server):
     entry = page.get_by_role("button", name="论文阅读", exact=True)
     entry.click()
     reader = page.frame_locator('iframe[title="论文阅读"]')
+    expect(reader.locator("#shelf-count")).to_have_text("0 篇论文")
     with pymupdf.open() as pdf:
         for paragraph in [START, SECRET]:
-            pdf.new_page().insert_text((54, 72), paragraph)
+            pdf.new_page(width=580,height=1300).insert_text((54, 72 if paragraph==START else 1160), paragraph)
         reader.locator("#import-file").set_input_files({"name":"experiment.pdf","mimeType":"application/pdf","buffer":pdf.tobytes()})
     expect(reader.locator("#paper-title")).to_contain_text("experiment")
+    reader.locator("#reader-options").click()
+    reader.locator("#mode-scroll").click()
+    expect(reader.locator('.pr-sheet[data-page="2"] .pr-pdf-text')).to_contain_text(SECRET)
     reader.locator("#tab-chat").click()
     reader.locator("#agent-question").fill(QUESTION)
     reader.locator("#agent-anchor").fill("Equation 2")
@@ -171,15 +181,31 @@ def exercise(page, server):
     expect(reader.locator('[data-r="page"]')).to_have_value('1')
     reader.locator('#back-dsh').click()
     first_nav = page.get_by_role('navigation',name='论文页码').first
+    first_nav.get_by_role('button',name='收藏到笔记',exact=True).click()
+    expect(first_nav.get_by_role('button',name='已收藏到笔记')).to_be_visible()
     expect(page.get_by_role('button',name='返回原阅读页 · 第 1 页')).to_have_count(2)
     expect(first_nav.get_by_role('button',name='第 1 页',exact=True)).to_have_count(0)
     first_nav.get_by_role('button',name='第 2 页',exact=True).click()
     expect(reader.locator('[data-r="page"]')).to_have_value('2')
+    marker=reader.locator('.pr-sheet[data-page="2"] .pr-citation')
+    expect(marker).to_be_in_viewport()
+    expect(reader.locator('.pr-ink')).to_have_count(0)
     reader.get_by_role('button',name='返回跳转前的位置').click()
     expect(reader.locator('[data-r="page"]')).to_have_value('1')
+    expect(marker).to_have_count(0)
     reader.locator('#back-dsh').click()
     first_nav.get_by_role('button',name='返回原阅读页 · 第 1 页').click()
     expect(reader.locator("#paper-title")).to_contain_text("experiment")
+    reader.locator('#tab-notes').click()
+    kept=reader.locator('.asset-card').filter(has_text=QUESTION)
+    expect(kept).to_have_count(1)
+    expect(kept).to_contain_text(SECRET)
+    kept.locator('.answer .cite').click()
+    expect(marker).to_be_in_viewport()
+    kept.locator('.answer-back').click()
+    expect(reader.locator('[data-r="page"]')).to_have_value('1')
+    expect(kept).not_to_contain_text('paper-reader://document/')
+    expect(kept).to_contain_text('#智能体')
     reader.locator("#tab-chat").click()
     expect(reader.locator("#agent-page")).to_contain_text("1")
     reader.locator("#back-dsh").click()
@@ -212,10 +238,50 @@ def exercise(page, server):
     navs.first.get_by_role('button',name='第 2 页',exact=True).click()
     expect(reader.locator('#paper-title')).to_contain_text('experiment')
     expect(reader.locator('[data-r="page"]')).to_have_value('2')
+    expect(marker).to_be_in_viewport()
     reader.locator('#back-dsh').click()
     # The source button on the original user message is available before a reply.
     page.get_by_role('button',name='返回原阅读页 · 第 1 页').first.click()
     expect(reader.locator('[data-r="page"]')).to_have_value('1')
+    exercise_quick(reader,server)
+
+
+def exercise_quick(reader,server):
+    reader.locator('#to-library').click()
+    data=("Repeated phrase in a paragraph.\n\n"*48+
+          "A **unique finding** near the end.\fOnly on the other page.").encode()
+    reader.locator("#import-file").set_input_files({"name":"quick.md","mimeType":"text/markdown","buffer":data})
+    expect(reader.locator("#paper-title")).to_contain_text("quick")
+    expect(reader.locator('.pr-sheet[data-page="2"]')).to_contain_text("Only on the other page.")
+    reader.locator("#tab-chat").click()
+    reader.locator("#mode-quick").click()
+    reader.locator("#ask-text").fill(QUICK)
+    reader.locator("#send-question").click()
+    answer=reader.locator("#turns .answer")
+    expect(answer).to_contain_text("该页未核对",timeout=24000)
+    assert "「原文短句」[p.N]" in server.quick_prompt
+    links=answer.locator('.cite:not(.answer-back)')
+    expect(links).to_have_count(3)
+    stage=reader.locator('.pr-stage')
+    initial=stage.evaluate('el=>el.scrollTop')
+    links.nth(0).click()
+    marker=reader.locator('.pr-sheet[data-page="1"] .pr-citation')
+    expect(marker.first).to_be_in_viewport()
+    assert stage.evaluate('el=>el.scrollTop')>initial+350
+    answer.locator('.answer-back').click()
+    expect(marker).to_have_count(0)
+    assert abs(stage.evaluate('el=>el.scrollTop')-initial)<3
+    for index,reason in [(1,'出现多次'),(2,'未找到相同的原文')]:
+        links.nth(index).click()
+        expect(reader.locator('#toast')).to_contain_text(reason)
+        expect(reader.locator('[data-r="page"]')).to_have_value('1')
+        expect(reader.locator('.pr-citation')).to_have_count(0)
+    reader.locator('#to-library').click()
+    reader.locator('.paper-row').filter(has_text='quick').click()
+    reader.locator('#tab-chat').click()
+    links.nth(0).click()
+    expect(marker.first).to_be_in_viewport()
+    expect(marker).to_have_count(0,timeout=8000)
 
 
 if __name__ == "__main__":
@@ -247,4 +313,4 @@ if __name__ == "__main__":
             run(Path(tmp), lambda page: exercise(page, server), json.dumps(patch), {"DEEPSEEK_BASE_URL":base})
         finally:
             server.shutdown()
-    print("Native agent verified page citations, workspace tools, and rendered math in a streamed answer and reloaded chat history.")
+    print("Native agent and quick answers verified quote navigation, page fallback, workspace tools, streamed math and reloaded history.")

@@ -60,3 +60,32 @@
   .vocab-origin {gap:8px;font-size:12px}
   .shelf-head .tabs {gap:18px}
 }
+.vocab-info {display:flex;align-items:baseline;justify-content:space-between;gap:10px;flex-wrap:wrap;padding-bottom:12px}
+.vocab-info #wordbook-status {margin:0;padding:0}
+.vocab-info label {display:inline-flex;align-items:center;gap:5px;color:var(--muted);font-size:12px;cursor:pointer}
+#wordbook-review {font-size:13px;min-height:36px}
+.vocab-mastery {background:none;color:var(--purple);border:0;padding:2px 0;font-size:12px}
+.vocab-mastery:hover {text-decoration:underline}
+.vocab-learned {color:var(--teal);font-size:12px}
+@media(max-width:690px){
+  .vocab-origin {flex-wrap:wrap;align-items:baseline}
+  .vocab-origin .vocab-jump {text-align:left}
+}
+
+/* Preserve the width and order of the main actions when the lookup arrives. */
+.pr-word-hint {
+  width:0;min-width:100%;margin-top:4px;padding:5px 6px 1px;
+  border-top:1px solid var(--pr-line);font-size:13px;white-space:normal;
+}
+.pr-actions:has(.pr-selection-extra:not([hidden]),.pr-selection-settings:not([hidden])) .pr-word-hint {display:none}
+.pr-viewer .pr-actions-above:has(.pr-word-hint:not([hidden])) {display:flex;flex-direction:column}
+.pr-actions-above .pr-word-hint {order:-1;border:0;border-bottom:1px solid var(--pr-line);margin:0 0 4px}
+.pr-history-head,.pr-history-controls {display:flex;align-items:center;flex-wrap:wrap;gap:4px}
+.pr-history-head span,.pr-history-source {color:var(--muted);font-size:12px}
+.pr-history-head span {margin-right:auto}
+.pr-history-source {text-overflow:ellipsis;overflow:hidden;white-space:nowrap}
+.pr-history-meaning {font-weight:500;padding:3px 0;max-height:6em;overflow:auto;overflow-wrap:anywhere;white-space:pre-wrap}
+.pr-history-controls {justify-content:space-between;margin-top:5px}
+.pr-viewer .pr-actions .pr-word-hint button {font-size:12px;min-height:26px;padding:3px 5px;color:var(--purple)}
+.pr-viewer .pr-actions .pr-history-head button:last-child {color:var(--muted)}
+.pr-viewer .pr-actions .pr-history-controls button:first-child {background:var(--tint)}

@@ -1,0 +1,11 @@
+.note-picker,.note-picker-list,.note-picker-list label>span,.related-answers{display:grid;gap:8px;min-width:0}
+.note-picker-list,.related-answers,.note-draft{max-height:48vh;overflow:auto;overscroll-behavior:contain}
+.note-picker-list label{display:flex;gap:10px;align-items:flex-start;padding:10px;border-radius:7px;
+  cursor:pointer;font-size:14px;line-height:1.55;overflow-wrap:anywhere;border:1px solid var(--edge)}
+.note-picker-list label>span{gap:2px}
+.note-picker-list label:hover,.note-picker-list label:has(:checked){background:var(--tint);border-color:var(--purple)}
+.note-picker-list input{margin:4px 0 0;width:16px;height:16px;accent-color:var(--purple);flex:none}
+.note-picker+.dialog-actions .meta{margin-right:auto}
+.note-draft blockquote{white-space:pre-wrap;overflow-wrap:anywhere;max-height:unset}
+#selection-answers button{color:var(--purple);padding:3px 5px}
+#paper-options{max-height:calc(100dvh - 80px);overflow-y:auto;overscroll-behavior:contain}

@@ -2,12 +2,17 @@ import { createHmac, randomBytes } from 'node:crypto';
 import { lstat, open, readdir } from 'node:fs/promises';
 import path from 'node:path';
 import { isPaperPage } from './entry.mjs';
+import { masteredTerms, saveMastery, termHash, termKey } from './review.mjs';
 
 const chunkSize = 64 * 1024;
 const maxEntrySize = 256 * 1024;
 const pageSize = 20;
 const sourceKey = randomBytes(32);
 const plain=(v,n)=>typeof v==='string'?v.trim().slice(0,n):'';
+// After a complete scan, remember which short paper terms a daily file
+// contains. Negative lookups can skip parsing unchanged files on every
+// selection. This bounded in-memory index holds neither snippets nor meanings.
+const hintIndex=new Map();
 
 // The UI supplies a document hash and a position, never a filesystem path. Each
 // request is bounded even when decades of unrelated chat translations coexist.
@@ -97,7 +102,7 @@ function parseWord(line, day, {prefix,scope,needle}) {
   return {day,source,...(paper?{docId,page,title}:{}),...values};
 }
 
-async function scan(storageDir, {query='',cursor}={}, scope, prefix, signal) {
+async function scan(storageDir, {query='',cursor}={}, scope, prefix, signal, {review,exact}={}) {
   if (typeof query!=='string' || query.length>120 ||
       (cursor!=null && (typeof cursor.day!=='string' || !/^\d{4}-\d{2}-\d{2}$/.test(cursor.day) ||
         (cursor.skipHead!=null && typeof cursor.skipHead!=='boolean') ||
@@ -105,18 +110,49 @@ async function scan(storageDir, {query='',cursor}={}, scope, prefix, signal) {
     throw new Error('词库查询参数无效。');
   const root=path.join(storageDir,'entries');
   const filter={prefix,scope,needle:query.trim().toLowerCase()};
+  const keys=review || exact ? await masteredTerms(storageDir,signal) : null;
+  if(exact && keys.has(termHash(exact))) return {items:[],next:null};
   const budget={bytes:4*1024*1024,files:64};
   const items=[];
   for await (const day of dates(root,cursor?.day,signal)) {
     if (budget.bytes<=0 || budget.files--<=0 || items.length===pageSize) return {items,next:{day}};
     const file=path.join(root,day.slice(0,7),day+'.jsonl');
     const resume=day===cursor?.day;
+    let index;
+    if(exact && exact.length<=80 && !(resume && (cursor.end || cursor.skipHead))) {
+      const stat=await lstat(file);
+      if(!stat.isFile()) continue;
+      const stamp=stat.mtimeMs+':'+stat.size;
+      const cached=hintIndex.get(file);
+      if (cached?.stamp===stamp && !cached.terms.has(exact)) continue;
+      if (cached?.stamp!==stamp) index={stamp,terms:new Set()};
+    }
     let skip=resume && cursor.skipHead;
     for await (const {offset,text,skipHead} of lines(file,resume?cursor.end:undefined,budget,signal)) {
       const word=skip?undefined:parseWord(text,day,filter);
       skip=false;
-      if (word) items.push(word);
+      if (word && exact) {
+        // Only reveal previously translated paper terms; never expose a chat
+        // excerpt, neighbouring sentence, or a substring matched by chance.
+        const key=termKey(word.text);
+        if (index && key.length<=80) {
+          if(index.terms.size>=1024) index=null;
+          else index.terms.add(key);
+        }
+        if (key===exact && !items.some(item=>item.translation===word.translation)) {
+          const {translation,phonetic,title,page,docId}=word;
+          items.push({translation,phonetic,title,page,docId});
+          if(items.length===3) return {items,next:null};
+        }
+      } else if (word && review) {
+        const mastered=keys.has(termHash(word.text));
+        if (review==='all' || (review==='mastered')===mastered) items.push({...word,mastered});
+      } else if (word) items.push(word);
       if (offset && (items.length===pageSize || budget.bytes<=0)) return {items,next:{day,end:offset,skipHead}};
+    }
+    if(index) {
+      hintIndex.set(file,index);
+      if(hintIndex.size>128) hintIndex.delete(hintIndex.keys().next().value);
     }
   }
   return {items,next:null};
@@ -128,13 +164,35 @@ export async function paperWords(storageDir, params, signal) {
   return scan(storageDir,params,'paper','paper-reader://document/'+id+'#page=',signal);
 }
 
-export async function wordbookEntries(storageDir, params, signal) {
-  const {scope='paper',revision}=params ?? {};
-  if (!params || typeof params!=='object' || Array.isArray(params) || !['paper','chat','all'].includes(scope))
-    throw new Error('词库查询参数无效。');
+function checkRevision(storageDir,revision) {
   // Do not silently mix two local wordbooks during pagination or export if
   // the user changes storageDir while the panel is open.
   const current=createHmac('sha256',sourceKey).update(storageDir).digest('hex');
   if (revision!=null && revision!==current) throw new Error('词库位置已变更，请刷新后重试。');
-  return {...await scan(storageDir,params,scope,null,signal),revision:current};
+  return current;
+}
+
+export async function wordbookEntries(storageDir, params, signal) {
+  const {scope='paper',revision,review}=params ?? {};
+  if (!params || typeof params!=='object' || Array.isArray(params) || !['paper','chat','all'].includes(scope)
+      || (review!=null && !['all','pending','mastered'].includes(review))) throw new Error('词库查询参数无效。');
+  const current=checkRevision(storageDir,revision);
+  return {...await scan(storageDir,params,scope,null,signal,{review}),revision:current};
+}
+
+export async function wordHint(storageDir, params, signal) {
+  const {text,revision,cursor}=params ?? {};
+  if (typeof text!=='string' || !text.trim() || text.length>80) throw new Error('请选中一个词或短语。');
+  const current=checkRevision(storageDir,revision);
+  const result=await scan(storageDir,{cursor},'paper',null,signal,{exact:termKey(text)});
+  return {...result,revision:current};
+}
+
+export async function setMastered(storageDir, params, signal) {
+  const {text,mastered,revision}=params ?? {};
+  if(typeof text!=='string' || !text.trim() || text.length>4000 || typeof mastered!=='boolean' ||
+      typeof revision!=='string') throw new Error('掌握记录参数无效。');
+  checkRevision(storageDir,revision);
+  await saveMastery(storageDir,text,mastered,signal);
+  return {mastered};
 }

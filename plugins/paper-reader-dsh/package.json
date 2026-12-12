@@ -1,6 +1,6 @@
 {
   "name": "paper-reader-dsh",
-  "version": "0.17.0",
+  "version": "0.18.0",
   "description": "DeepSeek Harness 论文阅读、批注、划词翻译与本地词库",
   "type": "module",
   "main": "./dsh/host.mjs",

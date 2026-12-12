@@ -12,14 +12,34 @@
     }).join(',')+'\r\n';
   }
 
-  window.createWordbookView=({$,el,action,rpc,modal,closeModal,download,toast,openDocument,documents})=>{
+  window.createWordbookView=({$,el,action,rpc,modal,closeModal,download,toast,openDocument,documents,prefs})=>{
     const root=$('wordbook-view'), list=$('wordbook-results'), input=$('wordbook-query');
     const status=$('wordbook-status'), nav=$('wordbook-paging');
     const prev=$('wordbook-prev'), next=$('wordbook-next'), exportButton=$('wordbook-export');
     const sources=root.querySelectorAll('[data-scope]');
+    const reviewFilter=$('wordbook-review'), hints=$('wordbook-hints');
     let scope='paper', history=[null], cursor=null, revision=null, rows=[], titles=new Map();
     let serial=0, timer;
     const titleOf=item=>titles.get(item.docId) || item.title || '';
+    const hintsEnabled=()=>prefs().wordHints!==false;
+    async function setHints(enabled) {
+      hints.disabled=true;
+      try {
+        await rpc('setPrefs',{prefs:{wordHints:enabled}});
+        prefs().wordHints=enabled;
+        if(!enabled && root.hidden) toast('已关闭提示。可在书库的「我的词库」中重新开启。');
+      } finally { hints.checked=hintsEnabled(); hints.disabled=false; }
+    }
+    function review(docId,annotate) {
+      return {docId,annotate,enabled:hintsEnabled,
+        lookup:(text,cursor,revision)=>rpc('wordHint',{text,cursor,revision}),
+        disable:()=>setHints(false),
+        async master(text,revision) {
+          await rpc('setMastered',{text,mastered:true,revision});
+          toast('已掌握。可在「我的词库」中将它重新加入复习。');
+        }
+      };
+    }
 
     function renderWord(item) {
       const row=el('article','vocab-entry'), term=el('div','vocab-term'), origin=el('div','vocab-origin');
@@ -39,6 +59,17 @@
         origin.append(el('span','','DSH 聊天'));
       }
       origin.append(el('time','meta',item.day));
+      const mastery=action(item.mastered?'重新复习':'标为已掌握',async()=>{
+        const ticket=serial;
+        mastery.disabled=true;
+        try {
+          await rpc('setMastered',{text:item.text,mastered:!item.mastered,revision});
+          if(ticket===serial) await load(history);
+        } finally { mastery.disabled=false; }
+      },'vocab-mastery');
+      mastery.title='对词库中相同的词句一起生效';
+      if(item.mastered) origin.append(el('span','vocab-learned','已掌握'));
+      origin.append(mastery);
       row.append(term,el('p','vocab-translation',item.translation),origin);
       if(item.snippet && item.snippet!==item.text) {
         const context=el('details','vocab-context');
@@ -62,7 +93,7 @@
       list.setAttribute('aria-busy','true');
       prev.disabled=next.disabled=exportButton.disabled=true;
       try {
-        const result=await rpc('wordbookEntries',{scope,query,cursor:stack.at(-1),revision});
+        const result=await rpc('wordbookEntries',{scope,query,cursor:stack.at(-1),revision,review:reviewFilter.value});
         if(key!==serial) return;
         revision=result.revision;
         history=stack;cursor=result.next;rows=result.items;
@@ -74,7 +105,7 @@
         } else if(history.length>1) {
           status.textContent='已查看到最后一批。';
         } else {
-          status.textContent=query?'没有匹配的词条。':scope==='chat'?'尚未收录聊天词条。':'选中文字进行翻译，译文会自动保存在本地词库。';
+          status.textContent=query || reviewFilter.value!=='all'?'没有匹配的词条。':scope==='chat'?'尚未收录聊天词条。':'选中文字进行翻译，译文会自动保存在本地词库。';
         }
         $('wordbook-page').textContent='第 '+history.length+' 批';
         if(scroll) root.scrollIntoView({block:'start'});
@@ -101,9 +132,9 @@
     }
 
     function confirmExport() {
-      const filter={scope,query:input.value.trim(),revision};
+      const filter={scope,query:input.value.trim(),revision,review:reviewFilter.value};
       const section=el('div','vocab-export');
-      const summary=labels[scope]+(filter.query?' · “'+filter.query+'”':'');
+      const summary=labels[scope]+' · '+reviewFilter.selectedOptions[0].text+(filter.query?' · “'+filter.query+'”':'');
       section.append(el('p','',summary));
       const range=el('select'), field=el('label','field-label','导出范围');
       range.append(new Option('当前批次（'+rows.length+' 条）','page'),new Option('全部匹配记录','all'));
@@ -162,12 +193,16 @@
     });
     for(const button of sources) button.onclick=()=>{setScope(button.dataset.scope);void refresh();};
     $('wordbook-refresh').onclick=refresh;
+    reviewFilter.onchange=refresh;
+    hints.onchange=()=>setHints(hints.checked).catch(error=>toast(error.message));
     exportButton.onclick=confirmExport;
     prev.onclick=()=>load(history.slice(0,-1),true);
     next.onclick=()=>load([...history,cursor],true);
     return {
+      review,
       show() {
         root.hidden=false;
+        hints.checked=hintsEnabled();
         titles=new Map(documents().map(d=>[d.id,d.title]));
         return load(history);
       },

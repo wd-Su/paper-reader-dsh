@@ -66,6 +66,7 @@
     // Keep controls inside the reading surface. Use a side margin when
     // selecting a long passage that would otherwise hide behind the toolbar.
     const down=below>=h || below>=above;
+    bar.classList.toggle('pr-actions-above',!down);
     let available=down?below:above;
     let top=down?rect.bottom+gap:rect.top-gap-h;
     if (available<h && (rect.left-start>=w+gap || end-rect.right>=w+gap)) {
@@ -76,6 +77,91 @@
     bar.style.maxHeight=Math.min(stageBottom-stageTop,Math.max(100,available))+'px';
     bar.style.left=Math.max(start,Math.min(end-w,left))+'px';
     bar.style.top=Math.max(stageTop,Math.min(stageBottom-bar.offsetHeight,top))+'px';
+  }
+
+  // Hints are a passive, local-only lookup. An old response must never be
+  // offered for the user's next selection, or replace a live translation.
+  function attachReview({ui,api,signal,run,layout,clearSelection}) {
+    if (!api) return ()=>{};
+    const panel=document.createElement('section');
+    panel.className='pr-word-hint';
+    panel.setAttribute('aria-label','历史释义');
+    panel.hidden=true;
+    ui.selectionRow.after(panel);
+    let timer, current;
+    const button=(name,fn)=>{
+      const b=document.createElement('button');
+      b.type='button'; b.textContent=name; b.onclick=run(fn);
+      return b;
+    };
+    function hide() {
+      panel.hidden=true;
+      panel.replaceChildren();
+      layout();
+    }
+    function show(value,{items,revision}) {
+      let index=0;
+      const title=document.createElement('div'), meaning=document.createElement('div');
+      const source=document.createElement('div'), controls=document.createElement('div');
+      const caption=document.createElement('span');
+      title.className='pr-history-head';controls.className='pr-history-controls';
+      source.className='pr-history-source';meaning.className='pr-history-meaning';
+      function choose() {
+        const item=items[index];
+        caption.textContent='历史释义'+(items.length>1?' · '+(index+1)+'/'+items.length:'');
+        meaning.textContent=[item.phonetic,item.translation].filter(Boolean).join('  ');
+        source.textContent=(item.docId===api.docId?'本篇':item.title||'其他论文')+' · 第 '+item.page+' 页';
+        source.title=source.textContent;
+        layout();
+      }
+      function operation(name,fn,clear=false) {
+        return button(name,async()=>{
+          if (current!==value || signal.aborted) return;
+          const buttons=panel.querySelectorAll('button');
+          for(const b of buttons) b.disabled=true;
+          try {
+            await fn();
+            if (current===value && !signal.aborted) {
+              hide();
+              if(clear) clearSelection();
+            }
+          } finally {for(const b of buttons) b.disabled=false;}
+        });
+      }
+      title.append(caption);
+      if(items.length>1) title.append(button('下一条',()=>{index=(index+1)%items.length;choose()}));
+      title.append(operation('关闭提示',api.disable));
+      controls.append(operation('用此释义批注',()=>{
+        // Match the existing translation-card ID even if the selection includes
+        // a trailing space from a double click.
+        const raw=ui.sheet.querySelector('.pr-prose,.pr-pdf-text')?.textContent.slice(value.start,value.end) || value.quote;
+        const anchor={...value.anchor,start:value.start+raw.length-raw.trimStart().length,end:value.start+raw.trimEnd().length};
+        return api.annotate({...value,anchor},items[index]);
+      },true),operation('标为已掌握',()=>api.master(value.quote,revision)));
+      panel.replaceChildren(title,meaning,source,controls);
+      panel.hidden=false;
+      choose();
+    }
+    signal.addEventListener('abort',()=>clearTimeout(timer),{once:true});
+    return value=>{
+      if (value && current && value.quote===current.quote && value.page===current.page &&
+          value.start===current.start && value.end===current.end) return;
+      current=value;
+      clearTimeout(timer);
+      panel.hidden=true; panel.replaceChildren();
+      if (!value || !api.enabled() || value.quote.length>80 || value.quote.split(/\s+/u).length>5 ||
+          !/\p{L}/u.test(value.quote) || /[。！？!?]/u.test(value.quote)) return;
+      timer=setTimeout(async()=>{
+        let result;
+        try {
+          do {
+            result=await api.lookup(value.quote,result?.next,result?.revision);
+            if(current!==value || signal.aborted || !api.enabled()) return;
+            if(result.items.length) {show(value,result);return;}
+          } while(result.next);
+        } catch { /* Missing or unreadable optional history never blocks the selection toolbar. */ }
+      },200);
+    };
   }
 
   function create({ui,callbacks,listen,run,signal,clearSelection,selectionChanged}) {
@@ -107,8 +193,10 @@
       bar.hidden=!rect || Boolean(showingCard);
       if (!bar.hidden) place(ui,rect);
     }
+    const review=attachReview({ui,api:callbacks.wordReview,signal,run,layout,clearSelection});
     function update(value) {
       current=value;
+      review(value);
       showPanel(null);
       if (current) configure();
       layout();

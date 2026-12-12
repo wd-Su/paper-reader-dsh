@@ -8,7 +8,7 @@
 
 在仓库的 [Releases](https://github.com/wd-Su/paper-reader-dsh/releases) 页面找到论文阅读器的最新版本。
 
-1. Windows x64 用户下载 `paper-reader-dsh-0.17.0-win32-x64.zip`，解压到一个准备长期保留的本地目录。此包包含运行依赖。
+1. Windows x64 用户下载 `paper-reader-dsh-0.18.0-win32-x64.zip`，解压到一个准备长期保留的本地目录。此包包含运行依赖。
 2. 打开 DSH 桌面端的 **插件 → 添加插件**，选择解压后直接包含 `package.json` 的 `paper-reader-dsh` 目录。
 3. 应用更改并完整退出、重新打开 DSH。点左侧 **论文阅读 → 打开阅读示例** 试用。翻译和问答需要先在 DSH 配置可用模型。
 
@@ -23,9 +23,16 @@
 
 ## 阅读体验
 
+- 点击 AI 回答中的页码核对原文。逐字引文在该页只有一处匹配时，阅读器会滚动到原句并短暂高亮。
+- 选词即可查看以前在论文里查过的释义，可直接批注或标记已掌握。支持从一条或多条笔记追问。
+- 在「更多操作 → 阅读总结」中按分类回顾本篇笔记、词汇和收藏问答，可复制或下载 Markdown。
+
+![按分类整理笔记、词汇与问答的阅读总结](plugins/paper-reader-dsh/docs/summary.png)
+
+## 阅读与批注
+
 - 在「更多操作」中切换单页和连续滚动。用缩略图找图表，悬停查看批注，按 Ctrl+Z 撤销误操作。
 - 书库的「我的词库」可跨论文搜索、回到原页并导出 CSV。
-
 - 在列表和封面网格间切换，通过收藏、文件夹、论文标签和阅读状态查找论文。
 - 用 **专注** 收起工具和侧栏。精读与专注可分别记住浅色、暖纸或深色主题。可在工具菜单中固定常用操作。
 - 选中文字后直接翻译、高亮或问 AI。侧栏支持按页筛选笔记、搜索本篇词库和跳回原文。
@@ -58,6 +65,12 @@ npm test
 
 ## 打包与发布
 
-在已安装项目依赖的环境下运行 `npm run release:local`，需要 Python 3.12+。此命令重新构建客户端，并在 `output/v0.17.0/` 生成版本化的 `.tgz` 和 SHA-256 校验清单。在 Windows x64 的 Node.js 环境下还会生成内含生产依赖的 ZIP。该命令仅在本地打包。
+在已安装项目依赖的环境下运行 `npm run release:local`，需要 Python 3.12+。此命令重新构建客户端，并在 `output/v0.18.0/` 生成版本化的 `.tgz` 和 SHA-256 校验清单。在 Windows x64 的 Node.js 环境下还会生成内含生产依赖的 ZIP。该命令仅在本地打包。
 
-详见 [GitHub 发布指南](docs/github-release.md) 和 [v0.17.0 发行说明](docs/releases/paper-reader-dsh-v0.17.0.md)。两款插件单独维护版本号，本次发布只包含阅读器。
+详见 [GitHub 发布指南](docs/github-release.md)。两款插件单独维护版本号，本次发布只包含阅读器。
+
+| 阅读器版本 | 更新内容 |
+| --- | --- |
+| [v0.18.0](docs/releases/paper-reader-dsh-v0.18.0.md) | 引文定位、生词复习、阅读总结 |
+| [v0.17.0](docs/releases/paper-reader-dsh-v0.17.0.md) | 连续阅读、批注撤销、全局词库 |
+| [v0.16.0](docs/releases/paper-reader-dsh-v0.16.0.md) | 专注模式、全新书库、浮动翻译 |
