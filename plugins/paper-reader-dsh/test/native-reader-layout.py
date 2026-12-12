@@ -22,15 +22,30 @@ def exercise(page):
     panel.locator('[data-r="next"]').click()
     expect(panel.locator('[data-r="page"]')).to_have_value("2")
     tools, sidebar, full = [panel.locator("#"+i) for i in ("toggle-tools","toggle-notebook","toggle-fullscreen")]
+    options = panel.locator("#reader-options")
+    options.click()
+    panel.locator('[data-name="dark"]').click()
+    expect(panel.locator("html")).to_have_attribute("data-theme", "dark")
+    grip = panel.locator("#sidebar-grip")
+    before = int(grip.get_attribute("aria-valuenow"))
+    grip.press("ArrowLeft")
+    expect(grip).to_have_attribute("aria-valuenow", str(before+16))
+    panel.locator("#reader-more-tools").click()
+    panel.get_by_role("button",name="固定自由画线",exact=True).click()
+    page.keyboard.press("Escape")
+    expect(panel.locator('.pinned-tools [data-r="ink"]')).to_be_visible()
     panel.locator('[data-r="search"]').click()
     tools.click()
     expect(panel.locator(".pr-toolbar")).to_be_hidden()
     expect(panel.locator(".pr-search")).to_be_hidden()
-    expect(panel.locator(".notebook")).to_be_visible()
+    expect(panel.locator(".notebook")).to_be_hidden()
+    expect(panel.locator("html")).to_have_attribute("data-theme", "warm")
     expect(panel.locator("#compact-page")).to_have_text("2 / 3")
+    tools.click()
+    expect(panel.locator("html")).to_have_attribute("data-theme", "dark")
+    expect(panel.locator(".notebook")).to_be_visible()
     sidebar.click()
     expect(panel.locator(".notebook")).to_be_hidden()
-    tools.click()
     expect(panel.locator(".pr-toolbar")).to_be_visible()
     panel.locator('[data-r="search"]').click()
     # Enter with one panel open. Both controls must be restored to this exact combination on exit.
@@ -69,16 +84,20 @@ def exercise(page):
     expect(full).to_have_attribute("aria-label","全屏阅读")
     expect(panel.locator(".pr-toolbar")).to_be_visible()
     # Exercise the actual iframe layout in a narrow host.
-    root.evaluate("el=>el.style.maxWidth='340px'")
+    for width in [930,850,721,720,690,600,520,440,340,320,340]:
+        root.evaluate("(el,w)=>el.style.maxWidth=w+'px'",width)
+        page.wait_for_timeout(80)
+        assert panel.locator(".paper-head").evaluate("n=>n.scrollWidth<=n.clientWidth && n.offsetHeight<65"), width
+        assert panel.locator(".pr-toolbar").evaluate("n=>n.scrollWidth<=n.clientWidth"), width
     expect(sidebar).to_be_in_viewport()
     expect(tools).to_be_in_viewport()
     expect(full).to_be_in_viewport()
-    sidebar.click()
     tools.click()
+    sidebar.click()
     expect(panel.locator(".notebook")).to_be_visible()
     expect(panel.locator(".pr-toolbar")).to_be_hidden()
     assert panel.locator("body").evaluate("el=>el.scrollWidth<=innerWidth")
-    print("Verified native fullscreen, independent tool/sidebar toggles, compact paging, AI, modal Esc, external exit and 340px layout.")
+    print("Verified focus and fullscreen, themes, pins, sidebar, compact paging, AI, modal Esc, external exit and layouts down to 320px.")
 
 
 if __name__ == "__main__":

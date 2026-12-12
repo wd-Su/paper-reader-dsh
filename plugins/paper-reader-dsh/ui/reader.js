@@ -23,6 +23,9 @@
     idea:'M9 18h6m-5 3h4M9 15c0-2-4-3-4-7a7 7 0 1 1 14 0c0 4-4 5-4 7z',
     translate:'M3 5h12M9 3v2m4 0c-1 5-4 8-9 10m2-7c1 3 4 5 7 7m1 6 4-11 4 11m-6.5-4h5',
     ask:'M3 4h18v13H9l-6 4zM7 10h1M12 10h1M17 10h.1',
+    selectionMore:'M4 12h.1M12 12h.1M20 12h.1',
+    copyQuote:'M8 8h12v13H8zM4 16H3V3h12v1',
+    clearQuote:'M6 6l12 12M6 18 18 6',
   };
   function icon(name) {
     return '<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="'+svgPaths[name]+'"/></svg>';
@@ -233,11 +236,7 @@
       '<div class="pr-capture-bar" data-r="captureBar" hidden><span data-r="captureNotice" role="status"></span><button type="button">取消框选</button></div>'+
       '<div class="pr-capture-bar" data-r="placeBar" hidden><span data-r="placeNotice" role="status"></span><button type="button">取消放置</button></div>'+
       '<div class="pr-stage" data-r="stage" tabindex="0" aria-label="文档阅读区"><div data-r="sheet" class="pr-sheet"></div></div>'+
-      '<div data-r="actions" class="pr-actions" aria-label="选文操作" hidden>'+
-      '<label class="pr-mark-choice">样式 <select data-r="markStyle" aria-label="标记样式"></select></label>'+
-      button('evidence','将选文标记为证据','证据')+button('question','将选文标记为疑问','疑问')+button('idea','记下选文引发的想法','想法')+
-      '<select data-r="moreGroups" aria-label="其他批注分类"></select>'+
-      (callbacks.onTranslate ? button('translate','翻译','翻译') : '')+button('ask','向 AI 提问所选文字','问 AI')+'</div>'+
+      window.paperSelection.markup(button,callbacks)+
       '<div class="pr-context-menu" role="menu" aria-label="原文操作" data-r="contextMenu" hidden></div>'+
       '<div class="pr-notice" role="status" data-r="status" hidden></div>';
     const ui=Object.fromEntries(Array.from(container.querySelectorAll('[data-r]'), node=>[node.dataset.r,node]));
@@ -248,6 +247,7 @@
       for(const id of quickGroups) {
         const name=groupById.get(id).label,b=ui[id],title='将选文标记为'+name;
         b.querySelector('span').textContent=name;b.title=title;b.setAttribute('aria-label',title);
+        b.style.setProperty('--pr-category',groupById.get(id).color);
       }
       ui.moreGroups.replaceChildren(new Option('其他分类',''),...list.filter(g=>!quickGroups.includes(g.id)).map(g=>new Option(g.label,g.id)));
       positionNotes?.setGroups(list);
@@ -258,6 +258,10 @@
     for (const [value,label] of Object.entries(markStyles)) ui.markStyle.add(new Option(label,value));
     function setDefaultMarkStyle(style) {
       ui.markStyle.value=Object.hasOwn(markStyles,style)?style:'highlight';
+      const label=markStyles[ui.markStyle.value];
+      ui.markChoice.querySelector('span').textContent=label;
+      ui.markChoice.setAttribute('aria-label',label);
+      ui.markChoice.title='添加批注 · '+label;
     }
     setDefaultMarkStyle(callbacks.defaultMarkStyle);
     let doc = null, pdf = null, lib = null, loading = null, renderTask = null, textTask = null;
@@ -278,6 +282,7 @@
     const linkHistory=[], legacyStickyLinks=new Map();
     let linkNavigation=0, arrivalTimer;
     const signal = new AbortController();
+    callbacks.mountToolbar?.(container.querySelector('.pr-toolbar'),ui,signal.signal);
     const listen = (node,event,fn) => node.addEventListener(event,fn,{signal:signal.signal});
     const status = value => {ui.status.textContent=value || '';ui.status.hidden=!value;};
     function run(fn) {
@@ -294,7 +299,7 @@
       renderTask?.cancel();textTask?.cancel();renderTask=textTask=null;
     }
     function clearSelection() {
-      selection=null;ui.actions.hidden=true;
+      selection=null;floating.update(null);
       const s=window.getSelection();
       if (s?.anchorNode && ui.sheet.contains(s.anchorNode)) s.removeAllRanges();
     }
@@ -303,7 +308,7 @@
       ui.outline.disabled=!count;
       ui.figures.hidden=doc?.kind==='text';ui.figures.disabled=!pageReady || !figureViewer;
       ui.capture.hidden=!capture;ui.capture.disabled=!pageReady;
-      ui.sticky.parentElement.hidden=!positionNotes && !inkNotes;
+      if (!callbacks.mountToolbar) ui.sticky.parentElement.hidden=!positionNotes && !inkNotes;
       ui.sticky.hidden=ui.textbox.hidden=!positionNotes;ui.ink.hidden=!inkNotes;
       ui.sticky.disabled=ui.textbox.disabled=ui.ink.disabled=!pageReady;
       ui.prev.disabled=page<=1;ui.next.disabled=page>=count;
@@ -338,9 +343,9 @@
       if (ui.actions.contains(document.activeElement) || ui.contextMenu.contains(document.activeElement)) return;
       const range=selectedRange();
       selection=range && selectionFromRange(range);
-      ui.actions.hidden=!selection;
+      floating.update(selection);
     }
-    listen(document,'selectionchange',selectionChanged);
+    const floating=window.paperSelection.create({ui,callbacks,listen,signal:signal.signal,run,clearSelection,selectionChanged});
     listen(ui.actions,'mousedown',event=>{if (event.target.closest('button')) event.preventDefault();});
     async function translate(value) {
       const passage=value && layer && selectedPassage(layer,value);
@@ -350,7 +355,15 @@
       const anchor={...value.anchor,start:value.start+raw.length-raw.trimStart().length,
         end:value.start+raw.trimEnd().length};
       status('');
-      return callbacks.onTranslate(passage,{...value,anchor});
+      const placement=floating.openCard(value);
+      try {
+        const result=await callbacks.onTranslate({...passage,...placement},{...value,anchor});
+        if (!result?.accepted) floating.closeCard(placement.cardId);
+        return result;
+      } catch (error) {
+        floating.closeCard(placement.cardId);
+        throw error;
+      }
     }
     if (ui.translate) listen(ui.translate,'click',run(()=>translate(selection)));
     function annotate(value,group) {
@@ -358,6 +371,14 @@
       clearSelection();
       return callbacks.onAnnotate?.({...value,style:ui.markStyle.value,...(group?{group}:{})});
     }
+    listen(ui.markStyle,'change',()=>setDefaultMarkStyle(ui.markStyle.value));
+    listen(ui.markChoice,'click',run(()=>annotate(selection)));
+    listen(ui.copyQuote,'click',run(async()=>{
+      if (!selection) return;
+      const current=selection;
+      await window.paperSelection.copy(current.quote);
+      if (selection===current) clearSelection();
+    }));
     for (const group of quickGroups) listen(ui[group],'click',run(()=>annotate(selection,group)));
     listen(ui.moreGroups,'change',run(()=>{
       const id=ui.moreGroups.value;ui.moreGroups.value='';
@@ -603,6 +624,7 @@
     function closeContextMenu(focusStage=false) {
       if (ui.contextMenu.hidden) return;
       ui.contextMenu.hidden=true;ui.contextMenu.replaceChildren();
+      floating.update(selection);
       if (focusStage) ui.stage.focus({preventScroll:true});
     }
     function showContextMenu(event,keyboard=false) {
@@ -626,7 +648,7 @@
           const s=window.getSelection();
           s.removeAllRanges();s.addRange(word);
           value=selectionFromRange(word);
-          selection=value;ui.actions.hidden=!value;
+          selection=value;
         }
       }
       const placement=positionNotes && !note && pageReady && (value || !event.target.closest('a')) && positionNotes.point(x,y);
@@ -641,14 +663,7 @@
         if (callbacks.onAnnotate) item('添加批注',()=>annotate(value));
         if (callbacks.onTranslate) item('翻译',()=>translate(value));
         if (callbacks.onAsk) item('问 AI',()=>{clearSelection();return callbacks.onAsk(value);});
-        item('复制原文',async()=>{
-          // A keyboard-opened menu can own focus, so copy the snapshotted text explicitly.
-          const copy=event=>{event.clipboardData.setData('text/plain',value.quote);event.preventDefault();};
-          document.addEventListener('copy',copy);
-          try {
-            if (!document.execCommand('copy')) await navigator.clipboard.writeText(value.quote);
-          } finally {document.removeEventListener('copy',copy);}
-        });
+        item('复制原文',()=>window.paperSelection.copy(value.quote));
       }
       if (ids.length) {
         item('编辑标注',()=>callbacks.onMarkClick(ids[0],ids,'edit'));
@@ -660,6 +675,7 @@
       }
       event.preventDefault();
       menu.hidden=false;
+      floating.update(selection);
       const viewer=container.getBoundingClientRect();
       const left=Math.max(4,viewer.left+4), top=Math.max(4,viewer.top+4);
       menu.style.left=clamp(x+2,left,Math.max(left,Math.min(innerWidth,viewer.right)-menu.offsetWidth-4))+'px';
@@ -908,7 +924,7 @@
           return w>16384 || h>16384 ? Infinity : sum+w*h;
         },0);
         const annotationCanvases=callbacks.onEmbeddedNote && own.length && area<=7000000 ? new Map() : undefined;
-        renderTask=pdfPage.render({canvasContext:canvas.getContext('2d',{alpha:false}),viewport,background:'#F0F1F5',annotationCanvasMap:annotationCanvases,
+        renderTask=pdfPage.render({canvasContext:canvas.getContext('2d',{alpha:false}),viewport,background:'#ffffff',annotationCanvasMap:annotationCanvases,
           transform:[canvas.width/viewport.width,0,0,canvas.height/viewport.height,0,0]});
         const drawing=renderTask.promise;
         await Promise.all([drawing,lettering]);
@@ -1244,4 +1260,6 @@
       context:()=>({page,text:currentText,selection}),destroy};
   };
   window.createPaperReader.markStyles=markStyles;
+  window.createPaperReader.pdfLibrary=pdfLibrary;
+  window.createPaperReader.binaryFactory=binaryFactory;
 })();

@@ -43,6 +43,7 @@ def exercise(page):
                 cdp.send("Input.dispatchMouseEvent",{"type":event,"x":x,"y":y,"button":"left",
                     "buttons":0 if event=="mouseReleased" else 1,"pointerType":"pen"})
 
+    f.locator("#reader-more-tools").click()
     pen.click()
     expect(width).to_have_value("2")
     save=controls.get_by_role("button",name="保存",exact=True)
@@ -59,13 +60,16 @@ def exercise(page):
     expect(pad.locator("polyline")).to_have_count(1)
     stroke([(65,155),(70,165),(105,150)],"pen")
     # Switching tools should resume the draft when the pen is reselected.
+    f.locator("#reader-more-tools").click()
     f.locator('[data-r="textbox"]').click()
     expect(pad).to_have_count(0)
+    f.locator("#reader-more-tools").click()
     pen.click()
     expect(pad.locator("polyline")).to_have_count(2)
     f.locator('[data-r="next"]').click()
     expect(pad).to_have_count(0)
     f.locator('[data-r="prev"]').click()
+    f.locator("#reader-more-tools").click()
     pen.click()
     expect(pad.locator("polyline")).to_have_count(2)
     save.click()
@@ -88,6 +92,7 @@ def exercise(page):
     assert abs(stroke_width()-3.5*css_pt())<.02
     f.locator('[data-r="next"]').click()
     expect(notes).to_have_count(0)
+    f.locator("#reader-more-tools").click()
     pen.click()
     expect(width).to_have_value("3.5")
     expect(picker).to_have_value("#1166cc")
@@ -107,6 +112,7 @@ def exercise(page):
     dlg.locator('input[type="color"]').fill("#008060")
     dlg.get_by_role("button",name="保存",exact=True).click()
     expect(paths.first).to_have_css("stroke","rgb(0, 128, 96)")
+    f.locator("#reader-options").click()
     f.locator("#export-menu").click()
     with page.expect_download(timeout=45000) as saved:
         dlg.get_by_role("button",name="导出含笔记的 PDF",exact=False).click()
@@ -117,6 +123,7 @@ def exercise(page):
         assert [round(c*255) for c in ink.colors["stroke"]]==[0,128,96]
         px,py=ink.vertices[0][0]
         assert abs(px-x*510)<.02 and abs(py-y*680)<.02
+    f.locator("#reader-options").click()
     f.locator("#export-menu").click()
     with page.expect_download(timeout=45000) as markdown:
         dlg.get_by_role("button",name="导出全部阅读笔记",exact=False).click()

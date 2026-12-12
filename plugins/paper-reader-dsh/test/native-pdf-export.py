@@ -29,6 +29,7 @@ def exercise(page, directory):
     span.wait_for(state="attached", timeout=30000)
     span.evaluate("""el=>{const range=document.createRange();range.selectNodeContents(el);
       const sel=getSelection();sel.removeAllRanges();sel.addRange(range)}""")
+    frame.locator('[data-r="selectionMore"]').click()
     frame.locator('[data-r="evidence"]').click()
     frame.locator('input[name="markStyle"][value="wavy"]').check()
     frame.get_by_role("radio",name="方法",exact=True).check()
@@ -41,6 +42,7 @@ def exercise(page, directory):
     frame.locator("#edit-note").fill("复核第二页的样本量。")
     frame.locator("#sheet-modal").get_by_role("button",name="保存",exact=True).click()
     expect(frame.locator(".asset-card")).to_have_count(2)
+    frame.locator("#reader-options").click()
     frame.locator("#export-menu").click()
     expect(frame.get_by_role("button",name="导出含笔记的 PDF",exact=False)).to_contain_text("2 条文字笔记")
     try:
@@ -85,6 +87,7 @@ def exercise(page, directory):
         assert any(l.get("page")==1 for l in links)
         assert any(l.get("uri")=="https://doi.org/10.1000/182" for l in links)
     # Verify the independent original-file action still serves the byte-identical PDF.
+    frame.locator("#reader-options").click()
     frame.locator("#export-menu").click()
     with page.expect_download() as plain:
         frame.get_by_role("button",name="另存论文原件",exact=False).click()

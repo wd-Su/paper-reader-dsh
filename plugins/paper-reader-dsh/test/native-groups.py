@@ -27,6 +27,7 @@ def exercise(page):
         expect(dialog).to_be_hidden()
 
     select_word()
+    reader.locator('[data-r="selectionMore"]').click()
     reader.locator('[data-r="evidence"]').click()
     dialog.locator("#edit-note").fill("Existing observation")
     dialog.get_by_role("radio", name="下划线", exact=True).check()
@@ -45,6 +46,7 @@ def exercise(page):
     expect(ink).to_have_css("border-bottom-style", "solid")
 
     select_word()
+    reader.locator('[data-r="selectionMore"]').click()
     shortcut = reader.get_by_role("button", name="将选文标记为依据")
     assert shortcut.evaluate("el=>getComputedStyle(el).borderBottom===getComputedStyle(el).borderTop")
     shortcut.click()
@@ -59,6 +61,7 @@ def exercise(page):
     save_note()
 
     select_word()
+    reader.locator('[data-r="selectionMore"]').click()
     reader.get_by_label("其他批注分类").select_option(group_id)
     expect(dialog.get_by_role("radio", name="反例", exact=True)).to_be_checked()
     dialog.get_by_role("button", name="取消", exact=True).click()

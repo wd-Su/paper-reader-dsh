@@ -3,6 +3,8 @@
   "private": true,
   "description": "DeepSeek Harness 论文阅读与划词翻译插件",
   "scripts": {
+    "build": "npm --prefix plugins/paper-reader-dsh run build",
+    "release:local": "python scripts/package_release.py",
     "test": "npm --prefix plugins/paper-reader-dsh test && npm --prefix plugins/dsh-wordbook test"
   },
   "engines": {

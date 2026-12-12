@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { appendFile, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { apply } from '../dsh/host.mjs';
@@ -59,6 +59,50 @@ test('reader alone saves a schema-compatible dated entry, preserves its paper co
   assert.notEqual(other.entry.id,first.entry.id);
   assert.equal(other.entry.translation,'服务费');
   assert.equal((await rpc('translate',{text:'charge',pagePath:'/chat'})).entry.origin.surface,'web-ui');
+  const words=await rpc('paperWords',{id:'a'.repeat(64)});
+  assert.deepEqual(words.items,[
+    {page:2,text:'charge',translation:'服务费',snippet:'invoice',phonetic:'/tʃɑːdʒ/'},
+    {page:1,text:'charge',translation:'电荷',snippet:'electrical charge',phonetic:'/tʃɑːdʒ/'}
+  ]);
+  assert.equal(words.next,null);
+  assert.equal(prompts.length,6,'reading the wordbook must not call the model');
+});
+
+test('paperWords reads only this document with stable pages, even across appends and split UTF-8 records',async t=>{
+  const {rpc,dir}=await harness(t), id='b'.repeat(64);
+  assert.deepEqual(await rpc('paperWords',{id}),{items:[],next:null});
+  const {configFile}=await rpc('wordbookSettings');
+  await writeFile(configFile,JSON.stringify({storageDir:'../shared'}));
+  const month=path.join(dir,'shared','entries','2026-01');
+  await mkdir(month,{recursive:true});
+  const file=path.join(month,'2026-01-02.jsonl');
+  const line=(page,doc=id)=>JSON.stringify({
+    schema:'dsh.wordbook.entry',schemaVersion:1,text:'Example '+page,translation:'释义 '+page,
+    model:{provider:'private provider'},origin:{plugin:'dsh-wordbook',surface:'paper-reader'},
+    context:{pagePath:'paper-reader://document/'+doc+'#page='+page,snippet:'包含汉字的原文'.repeat(150)}
+  })+'\r\n';
+  const recent=Array.from({length:25},(_,i)=>line(i+2)).join('');
+  await writeFile(file,recent+'{ malformed }\n'+line(28,'c'.repeat(64))+line('2.5')+line('0'));
+  await writeFile(path.join(month,'2026-01-01.jsonl'),'\uFEFF'+line(1).trimEnd());
+  await writeFile(path.join(month,'private.jsonl'),line(51));
+  const first=await rpc('paperWords',{id});
+  assert.equal(first.items.length,20);
+  assert.ok(first.items.every(item=>item.snippet==='包含汉字的原文'.repeat(150)));
+  await appendFile(file,line(27));
+  const rest=await rpc('paperWords',{id,cursor:first.next});
+  assert.deepEqual([...first.items,...rest.items].map(w=>w.page),Array.from({length:26},(_,i)=>26-i));
+  assert.equal(rest.next,null);
+  assert.ok(!JSON.stringify(first).includes('private provider'));
+  const found=await rpc('paperWords',{id,query:'exAMPLE 27'});
+  assert.deepEqual(found.items.map(w=>w.page),[27]);
+  for (const input of [{id:'x'}, {id,query:3}, {id,cursor:{day:'../../outside'}}, {id,cursor:{day:'2026-01-02',end:-1}}])
+    await assert.rejects(rpc('paperWords',input),/参数无效/);
+
+  await writeFile(file,line(2)+'X'.repeat(5*1024*1024)+'\n'+line(3));
+  const part=await rpc('paperWords',{id});
+  assert.deepEqual(part.items.map(w=>w.page),[3]);
+  const older=await rpc('paperWords',{id,cursor:part.next});
+  assert.deepEqual(older.items.map(w=>w.page),[2,1]);
 });
 
 test('wordbook settings apply on the next request, preserve custom data and surface configuration and write errors',async t=>{

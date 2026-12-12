@@ -1,13 +1,36 @@
-# DeepSeek Harness 插件
+# DeepSeek Harness 论文阅读与划词翻译
 
-本仓库维护两款可以单独安装的 DSH 插件。包名和版本分别在各自目录的 `package.json` 中维护。
+在 DeepSeek Harness 里管理论文、划词翻译、做批注和核对 AI 回答中的引文。书库和词库保存在本机。**只需安装论文阅读器**，即可同时使用论文内翻译和聊天划词翻译。
+
+![论文阅读器的浮动选词栏和右侧笔记](plugins/paper-reader-dsh/docs/reading.png)
+
+## 下载与安装
+
+在仓库的 **Releases** 页面找到论文阅读器的最新版本。
+
+1. Windows x64 用户下载 `paper-reader-dsh-0.16.0-win32-x64.zip`，解压到一个准备长期保留的本地目录。此包包含运行依赖。
+2. 打开 DSH 桌面端的 **插件 → 添加插件**，选择解压后直接包含 `package.json` 的 `paper-reader-dsh` 目录。
+3. 应用更改并完整退出、重新打开 DSH。点左侧 **论文阅读 → 打开阅读示例** 试用。翻译和问答需要先在 DSH 配置可用模型。
+
+源代码安装和 `.tgz` 安装见[阅读器说明](plugins/paper-reader-dsh/README.md#启用)。GitHub 自动生成的 **Source code** 压缩包仅包含仓库源码。升级前建议先备份重要论文及词库。
+
+## 两个插件如何选择
 
 | 插件 | DSH 包名 | 用途 |
 | --- | --- | --- |
 | [论文阅读](plugins/paper-reader-dsh/README.md) | `paper-reader-dsh` | 阅读和批注论文，划词翻译并保存到本地词库，使用阅读问答，导出含笔记的文件。 |
 | [划词翻译词库](plugins/dsh-wordbook/README.md) | `@local/dsh-wordbook` | 在 DSH 内按上下文翻译选文，把译文和出处追加到本地 JSONL 词库。 |
 
-## 安装与本地开发
+## 阅读体验
+
+- 在列表和封面网格间切换，通过收藏、文件夹、论文标签和阅读状态查找论文。
+- 用 **专注** 收起工具和侧栏。精读与专注可分别记住浅色、暖纸或深色主题。可在工具菜单中固定常用操作。
+- 选中文字后直接翻译、高亮或问 AI。侧栏支持按页筛选笔记、搜索本篇词库和跳回原文。
+- 可在原文添加波浪线、便利贴、透明文本框和手绘笔记，导出带批注的 PDF、Markdown 笔记和单篇备份。
+
+![书库网格与收藏](plugins/paper-reader-dsh/docs/library.png)
+
+## 本地开发
 
 在仓库根目录运行以下命令。需要 Node.js 22.13 或更新版本；翻译插件使用 DSH 提供的运行环境。
 
@@ -30,4 +53,8 @@ npm test
 
 根目录的 `npm test` 运行两个包的 Node 测试。安装好 DSH 桌面版、Python 和桌面测试依赖后，在阅读器包下运行 `python test/native-wordbook.py` 可验证独立阅读与双插件翻译；测试使用临时书库与词库。修改阅读器交互、PDF 导出或分类模型时，按[开发交接](plugins/paper-reader-dsh/开发交接.md)运行相应专项。
 
-发布阅读器时，在 `plugins/paper-reader-dsh` 运行 `npm pack` 生成版本化的 `.tgz`。此命令会先构建桌面客户端。可将该压缩包作为仓库 Release 的附件。包内自带翻译模块和默认配置模板，个人词库和设置位于用户目录。仓库使用 `main` 分支。
+## 打包与发布
+
+在已安装项目依赖的环境下运行 `npm run release:local`，需要 Python 3.12+。此命令重新构建客户端，并在 `output/v0.16.0/` 生成版本化的 `.tgz` 和 SHA-256 校验清单。在 Windows x64 的 Node.js 环境下还会生成内含生产依赖的 ZIP。该命令仅在本地打包。
+
+详见 [GitHub 发布指南](docs/github-release.md) 和 [v0.16.0 发行说明](docs/releases/paper-reader-dsh-v0.16.0.md)。两款插件单独维护版本号，本次发布只包含阅读器。

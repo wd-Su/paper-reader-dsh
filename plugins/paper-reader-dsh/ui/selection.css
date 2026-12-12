@@ -1,0 +1,45 @@
+/* The toolbar is out of flow so selecting text can never resize a page. */
+.pr-viewer .pr-actions {
+  --action-surface:var(--surface,#fff);
+  --action-tint:color-mix(in srgb,var(--pr-violet) 10%,var(--action-surface));
+  display:block;position:fixed;z-index:11;inset:auto;width:max-content;
+  max-width:calc(100vw - 10px);overflow:auto;overscroll-behavior:contain;scrollbar-width:thin;
+  background:var(--action-surface);color:var(--pr-ink);padding:4px;
+  border:1px solid var(--pr-line);border-radius:10px;
+  box-shadow:0 2px 5px #16152d0c,0 8px 26px #16152d17;user-select:none;
+}
+.pr-selection-row,.pr-selection-items,.pr-selection-options,.pr-selection-foot {
+  display:flex;align-items:center;gap:2px;flex-wrap:wrap;
+}
+.pr-viewer .pr-actions button {
+  flex:none;gap:5px;min-width:30px;min-height:32px;padding:5px 8px;
+  background:transparent;color:var(--pr-ink);font:500 13px/1.5 "Segoe UI","Microsoft YaHei UI",sans-serif;
+  border:0;border-radius:6px;max-width:min(150px,100%);
+}
+.pr-actions button span {min-width:0;overflow:hidden;text-overflow:ellipsis}
+.pr-viewer .pr-actions .pr-selection-row button:first-child,
+.pr-viewer .pr-actions button:hover:not(:disabled),
+.pr-viewer .pr-actions button[aria-expanded="true"] {color:var(--pr-violet);background:var(--action-tint)}
+.pr-selection-row [data-r=selectionMore] svg {stroke-width:3.5}
+.pr-viewer .pr-actions [data-r=clearQuote] {color:var(--muted,#767687)}
+.pr-viewer .pr-actions :is([data-r=evidence],[data-r=question],[data-r=idea]) svg {color:var(--pr-category)}
+.pr-selection-extra,.pr-selection-settings {
+  border-top:1px solid var(--pr-line);margin-top:4px;padding:6px;min-width:min(245px,100%);max-width:310px;
+}
+.pr-selection-options {gap:8px;margin:5px 0}
+.pr-viewer .pr-actions :is(label,select) {display:inline-flex;gap:4px;align-items:center;margin:0;font-size:12px;min-width:0}
+.pr-viewer .pr-actions select {max-width:130px;flex:auto;min-height:28px;background:var(--action-surface)}
+.pr-viewer .pr-actions [data-r=customize] {color:var(--pr-violet);width:100%;max-width:none;font-size:12px}
+.pr-selection-settings strong {display:block;font-size:13px;margin:0 0 4px 4px}
+.pr-selection-settings [data-r=selectionList]>div {display:flex;align-items:center}
+.pr-selection-settings [data-r=selectionList] label {flex:1;gap:8px;cursor:pointer;overflow-wrap:anywhere}
+.pr-selection-settings input[type=checkbox] {accent-color:var(--pr-violet);width:14px;height:14px;margin:0 4px}
+.pr-selection-foot {border-top:1px solid var(--pr-line);padding-top:6px;margin-top:4px}
+.pr-viewer .pr-actions .pr-selection-foot [data-r=resetActions] {margin-right:auto;color:var(--muted,#626377);font-size:12px}
+.pr-viewer .pr-actions .pr-selection-foot [data-r=saveActions] {color:var(--pr-violet);background:var(--action-tint)}
+@media (pointer:coarse) {
+  .pr-viewer .pr-actions button {min-height:40px;min-width:40px}
+}
+@media (max-width:420px) {
+  .pr-viewer .pr-actions button {padding-inline:6px;gap:3px}
+}

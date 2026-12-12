@@ -67,6 +67,7 @@ def exercise(page, directory):
     frame.locator('.pr-placed-note[data-note-kind="sticky"] button[data-note-action="open"]').click()
     expect(frame.locator("#edit-note")).to_have_value(sticky["text"])
     frame.get_by_role("button", name="取消", exact=True).click()
+    frame.locator("#reader-options").click()
     frame.locator("#export-menu").click()
     with page.expect_download(timeout=45000) as download:
         frame.get_by_role("button", name="导出含笔记的 PDF", exact=False).click()

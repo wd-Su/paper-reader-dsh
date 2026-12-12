@@ -167,11 +167,26 @@ def exercise(page, model, storage):
     retry = card.get_by_role("button", name=re.compile(r"^重试$|^retry$", re.I))
     retry.click()
     expect(card).to_contain_text(TRANSLATIONS[0])
+    expect(frame.locator('[data-r="actions"]')).to_be_hidden()
+    expect(card.locator('.wb-more')).to_have_attribute('aria-expanded','false')
+    # The card is in DSH's overlay while the selection is inside the sandbox.
+    panel=page.locator('iframe[title="论文阅读"]').bounding_box()
+    anchor=frame.locator('.pr-stage').evaluate('()=>getSelection().getRangeAt(0).getBoundingClientRect().toJSON()')
+    rect=card.bounding_box()
+    assert abs(rect['y']-panel['y']-anchor['bottom']-8)<3, (rect,anchor)
+    assert abs(rect['x']+rect['width']/2-panel['x']-anchor['x']-anchor['width']/2)<3
     expect(card.locator("[data-wordbook-source]")).to_contain_text(re.compile(r"Charge study.*(?:第\s*1\s*页|Page 1)", re.I))
     assert len(model.prompts) == 2 and len(entries(storage)) == 1
     check_record(entries(storage)[0], uri, 0)
     close_card(card)
     assert frame.locator('[data-r="translate"]').evaluate("el=>el.ownerDocument.getSelection().toString().trim()") == "charge"
+
+    # A new selection on the paper replaces the old floating card with the toolbar.
+    card = open_translation(page, frame, 0)
+    expect(card).to_contain_text(TRANSLATIONS[0])
+    frame.locator(".pr-pdf-text span").filter(has_text=PAGES[0]).first.dblclick(position={"x":6,"y":6})
+    expect(card).to_have_count(0)
+    expect(frame.locator('[data-r="actions"]')).to_be_visible()
 
     # An open result is bound to the original selection, even after changing pages.
     card = open_translation(page, frame, 0)
@@ -229,6 +244,7 @@ def exercise(page, model, storage):
     check_record(records[1], uri, 1)
     card = open_translation(page, frame, 1,marked=True)
     expect(saved_button(card)).to_be_disabled()
+    card.locator(".wb-more").click()
     card.get_by_role("button", name=re.compile("重新翻译|translate again", re.I)).click()
     expect(card).to_contain_text("第 4 次语境解释。")
     assert len(model.prompts) == 4 and len(entries(storage)) == 3

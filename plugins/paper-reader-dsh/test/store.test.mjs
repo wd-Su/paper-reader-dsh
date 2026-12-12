@@ -143,6 +143,36 @@ test('staged PDFs survive a process change and discard abandoned or duplicate ch
     assert.equal(db.prepare('SELECT COUNT(*) AS n FROM pdf_chunks').get().n,Math.ceil(bytes.length/3));
   } finally {db.close();}
 });
+test('shelf metadata migrates in place, preserves reading order, and round trips without changing preferences',async t=>{
+  await temporary(t);
+  const doc=await storeCall('importFile',textDoc),id=doc.id;
+  const old=await storeCall('backup',{id});
+  const db=new DatabaseSync(path.join(process.env.PAPER_READER_HOME,'library.sqlite3'));
+  try {db.exec('DROP TABLE shelf_info');} finally {db.close();}
+  const recent=await storeCall('importFile',{...textDoc,base64:encoded('More recent')});
+  assert.equal((await storeCall('get',{id})).shelfInfo,undefined);
+  await storeCall('setShelfInfo',{id,info:{folder:'  新论文  ',tags:['#NLP','ｎｌｐ','中文'],status:'reading'}});
+  const value=await storeCall('setShelfInfo',{id,info:{favorite:true}});
+  assert.equal(value.folder,'新论文');
+  assert.deepEqual(value.tags,['NLP','中文']);
+  assert.equal(value.favorite,true);
+  assert.equal(value.status,'reading');
+  const rows=await storeCall('list');
+  assert.equal(rows[0].id,recent.id);
+  assert.equal(rows[1].updatedAt,doc.updatedAt);
+  assert.deepEqual(rows[1].shelfInfo,value);
+  assert.deepEqual(await storeCall('getPrefs'),{});
+  for(const info of [{tags:['t'.repeat(33)]},{folder:'a\0b'},{favorite:'yes'},{status:'invalid'}])
+    await assert.rejects(storeCall('setShelfInfo',{id,info}));
+  assert.deepEqual((await storeCall('restore',{backup:old})).shelfInfo,value);
+  const backup=await storeCall('backup',{id});
+  await storeCall('deleteDoc',{id});
+  assert.equal((await storeCall('importFile',textDoc)).shelfInfo,undefined);
+  assert.deepEqual((await storeCall('restore',{backup})).shelfInfo,value);
+  backup.document.shelfInfo.updatedAt='2020-01-01T00:00:00.000Z';
+  backup.document.shelfInfo.folder='旧文件夹';
+  assert.deepEqual((await storeCall('restore',{backup})).shelfInfo,value);
+});
 test('library rename survives backup and deletion removes only the managed copy and all child rows', async t => {
   const dir=await temporary(t);
   const original=path.join(dir,'outside.txt');

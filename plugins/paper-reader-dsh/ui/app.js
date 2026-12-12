@@ -41,6 +41,10 @@
   function click(id,fn) { $(id).addEventListener('click',wrap(fn)); }
   function pressed(id,yes) { $(id).setAttribute('aria-pressed',String(yes)); }
   const layout = {toolbar:true, sidebar:true, mode:'normal', beforeFullscreen:null};
+  const workspaceUI = window.createReaderWorkspace({
+    layout, update:updateReadingLayout,
+    persist:prefs=>rpc('setPrefs',{prefs}).catch(err=>toast('界面偏好未保存：'+errorMessage(err)))
+  });
   function updateReadingLayout() {
     const full=layout.mode!=='normal';
     document.body.classList.toggle('full-reading',full);
@@ -49,10 +53,9 @@
     workspace.classList.toggle('notebook-collapsed',!layout.sidebar);
     $('reader-notebook').hidden=!layout.sidebar;
     $('compact-paging').hidden=layout.toolbar;
-    for (const [id,open,name] of [['toggle-tools',layout.toolbar,'工具栏'],['toggle-notebook',layout.sidebar,'侧栏']]) {
-      $(id).setAttribute('aria-expanded',String(open));
-      $(id).setAttribute('aria-label',$(id).title=(open?'收起':'展开')+name);
-    }
+    $('toggle-notebook').setAttribute('aria-expanded',String(layout.sidebar));
+    $('toggle-notebook').setAttribute('aria-label',$('toggle-notebook').title=(layout.sidebar?'收起':'展开')+'侧栏');
+    workspaceUI.paint();
     const label=full ? (layout.mode==='window'?'退出窗口阅读':'退出全屏') : '全屏阅读';
     const toggle=$('toggle-fullscreen');
     toggle.setAttribute('aria-label',toggle.title=label);
@@ -185,24 +188,22 @@
     }
     return data;
   }
-  function summary(doc) {
-    const progress=doc.progress||{};
-    return [progress.pageCount ? '第 '+progress.page+' / '+progress.pageCount+' 页' : '第 '+(progress.page||1)+' 页',
-      (doc.assetCount ?? doc.assets?.length ?? 0)+' 条笔记与标记'].join(' · ');
-  }
+  const libraryView=window.createPaperLibrary({
+    rpc,el,action,modal,closeModal,wrap,toast,tagEditor,readOriginalRange,formatDate,formats,openDocument,chooseImport,
+    refresh(reset=false) { if(reset) state.assetPage=0; return renderShelf(); }
+  });
   async function showLibrary() {
     const ticket=++state.epoch;
     if (layout.mode!=='normal') {await rpc('readingFullscreen',{enable:false});leaveReadingLayout();}
     rememberDraft(); rememberAgentDraft(); await flushProgress(); if(ticket!==state.epoch) return;
     state.viewer?.destroy(); state.viewer=null; state.bytes=null; state.ready=false; state.location=null; state.doc=null;
+    resetSidebar();
     sidebarIndex=null; $('asset-list').replaceChildren(); $('asset-tag-filter').replaceChildren();
     $('workspace').hidden=true; $('library').hidden=false; $('crumb').textContent='我的书库';
+    workspaceUI.showReader(false);
     const [docs]=await Promise.all([rpc('list'),groupsReady]); if(ticket!==state.epoch) return;
-    state.docs=docs; const last=docs[0];
-    $('hero-title').textContent=last ? last.title : '从一篇论文开始';
-    $('hero-detail').textContent=last ? summary(last) : '导入 PDF、Markdown 或纯文本。在原文上标记证据、记下疑问，或从当前页向智能体提问。';
-    document.querySelector('.section-name').lastChild.textContent=last?' 最近阅读':' 我的书库';
-    $('hero-action').textContent=last?'继续阅读':'导入论文'; $('hero-extra').textContent=last?'导入论文':'打开阅读示例';
+    state.docs=docs;
+    libraryView.populate(docs);
     $('hero-action').disabled=state.importing; $('hero-extra').disabled=state.importing;
     await renderShelf();
   }
@@ -210,20 +211,19 @@
   async function renderShelf() {
     const query=$('library-query').value.trim().toLowerCase(), docsMode=state.shelf==='docs', ticket=++state.shelfTicket;
     pressed('shelf-docs',docsMode); pressed('shelf-assets',!docsMode);
-    const label=docsMode?'搜索论文名称':'搜索阅读记录或 #标签';
+    const label=docsMode?'搜索论文、文件夹或 #标签':'搜索阅读记录或 #标签';
     $('library-query').placeholder=label; $('library-query').setAttribute('aria-label',label);
     const list=$('shelf-list'), rows=[];
+    libraryView.showControls(docsMode);
     if(docsMode) {
       list.removeAttribute('aria-busy');
-      const docs=query?state.docs.filter(d=>(d.title+' '+d.filename).toLowerCase().includes(query)):state.docs;
+      const docs=libraryView.filter(query);
       state.assetPage=Math.max(0,Math.min(state.assetPage,Math.ceil(docs.length/pageSize)-1));
       $('shelf-count').textContent=docs.length+' 篇论文';
       for(const d of docs.slice(state.assetPage*pageSize,(state.assetPage+1)*pageSize)) {
-        const row=action('',()=>openDocument(d.id),'paper-row'), body=el('span','item-body');
-        body.append(el('strong','',d.title),el('small','',summary(d)+' · '+formatDate(d.updatedAt)));
-        row.append(el('span','format',formats[d.kind]),body,el('span','row-arrow','›')); rows.push(row);
+        rows.push(libraryView.row(d));
       }
-      if(!rows.length) rows.push(empty(query?'没有匹配的论文。':'导入后，可以在这里继续上次的阅读。'));
+      if(!rows.length && state.docs.length) rows.push(libraryView.noResults());
       if(docs.length>pageSize) rows.push(pageNavigation(state.assetPage,docs.length,p=>{state.assetPage=p;return renderShelf();}));
     } else {
       const limit=40, offset=state.assetPage*limit;
@@ -273,7 +273,10 @@
         rows.push(nav);
       }
     }
-    if(ticket===state.shelfTicket) list.replaceChildren(...rows);
+    if(ticket===state.shelfTicket) {
+      list.replaceChildren(...rows);
+      libraryView.observeCovers();
+    }
   }
   function changeShelf(which) { if(state.shelf!==which) $('library-query').value=''; state.assetPage=0; state.shelf=which; return renderShelf(); }
   function pageNavigation(current,total,onPage) {
@@ -299,6 +302,10 @@
     $('compact-prev').disabled=p.page<=1;
     $('compact-next').disabled=p.page>=p.pageCount;
     showAgentPage(p.page);
+    if (onlyThisPage && notesPageNumber!==p.page) {
+      notesPage=0;
+      renderNotes(p.page);
+    }
     state.location={id,...p}; state.doc.progress=p; clearTimeout(state.progressTimer);
     state.progressTimer=setTimeout(flushProgress,160);
   }
@@ -324,9 +331,11 @@
     state.viewer?.destroy(); state.viewer=null; state.bytes=null; state.ready=false; state.location=null;
     if (doc.groups) applyGroups(doc.groups);
     state.doc=doc; state.thread=doc.threads?.at(-1)?.id||null; state.selection=null;
+    libraryView.pause();
     $('library').hidden=true; $('workspace').hidden=false; $('crumb').textContent='阅读中';
-    $('paper-title').textContent=doc.title; $('paper-format').textContent=formats[doc.kind]; $('ask-status').textContent='';
-    notesPage=0;
+    workspaceUI.showReader(true);
+    $('paper-title').textContent=$('paper-title').title=doc.title; $('paper-format').textContent=formats[doc.kind]; $('ask-status').textContent='';
+    resetSidebar();
     $('asset-filter').value='all'; $('asset-tag-filter').value=''; $('viewer').replaceChildren(empty('正在打开原文…'));
     setPane('notes'); restoreDraft(); restoreAgentDraft(); renderNotes(); renderChat();
     try {
@@ -348,6 +357,12 @@
           });
         },
         defaultMarkStyle:state.prefs.defaultMarkStyle || 'highlight',
+        mountToolbar:workspaceUI.mountToolbar,
+        selectionActions:state.prefs.selectionActions,
+        onSelectionActions:async actions=>{
+          await rpc('setPrefs',{prefs:{selectionActions:actions}});
+          state.prefs.selectionActions=actions;
+        },
         groups,
         onAnnotate:(selection,preset)=>editAsset({type:'annotation',...selection},preset),
         onPlaceNote:location=>editAsset({type:'note',...location}),
@@ -405,6 +420,7 @@
         pageCount:doc.progress?.pageCount,zoom:doc.progress?.zoom||1,marks:doc.assets||[],images:doc.images||[]});
       if(ticket!==state.epoch) return;
       state.ready=true;
+      if (doc.kind==='pdf' && viewer.context().page===1) libraryView.rememberPage(doc,$('viewer').querySelector('.pr-canvas'));
       if (launch?.page>viewer.pageCount) toast('引用页码超出原文范围，共 '+viewer.pageCount+' 页。');
       $('ask-agent').disabled=state.agentBusy;
       if(!indexVisiblePages() && (viewer.hasEmbeddedFigures || doc.indexedPageCount!==viewer.pageCount)) indexDocument(doc,viewer,ticket).catch(e=>{if(ticket===state.epoch) toast('全文索引未完成：'+errorMessage(e));});
@@ -421,8 +437,15 @@
     state.doc=doc; state.viewer?.setMarks(doc.assets); renderNotes(); renderChat(); return true;
   }
   function setPane(which) {
-    state.pane=which; const notes=which==='notes';
-    pressed('tab-notes',notes); pressed('tab-chat',!notes); $('notes-pane').hidden=!notes; $('chat-pane').hidden=notes;
+    const sidebar=$('reader-notebook');
+    paneScroll[state.pane]=sidebar.scrollTop;
+    state.pane=which;
+    for (const name of ['notes','words','chat']) {
+      pressed('tab-'+name,name===which);
+      $(name+'-pane').hidden=name!==which;
+    }
+    sidebar.scrollTop=paneScroll[which] || 0;
+    wordList.show(which==='words');
   }
   function setAskMode(mode) {
     state.askMode=mode; const agent=mode==='agent';
@@ -503,7 +526,6 @@
     const selected=$('asset-filter').value;
     $('asset-group-filter').replaceChildren(...groups.map(g=>new Option(g.label,g.id)));
     $('asset-filter').value=selected || 'all';
-    for (const id of ['evidence','question']) document.querySelector('.art-tag.'+id).textContent=groupLabels[id];
     state.viewer?.setGroups(groups);
   }
   function groupManager(onSave) {
@@ -590,7 +612,15 @@
   }
   const indexesByAssets=new WeakMap();
   const pageSize=40;
-  let notesPage=0, sidebarIndex;
+  const wordList=window.paperSidebar.createWordList({$,el,action,rpc,locate,currentId:()=>state.doc?.id});
+  let notesPage=0, sidebarIndex, onlyThisPage=false, notesPageNumber, notesSearchTimer, paneScroll={};
+  function resetSidebar() {
+    clearTimeout(notesSearchTimer);
+    wordList.reset();
+    paneScroll={}; $('reader-notebook').scrollTop=0;
+    notesPage=0; onlyThisPage=false;
+    pressed('asset-page-only',false); $('asset-query').value='';
+  }
   function noteIndex(assets) {
     const cached=indexesByAssets.get(assets);
     if (cached) return cached;
@@ -619,7 +649,7 @@
     }
     return list;
   }
-  function tagEditor(asset,assets,{requiredTag,prefix=''}={}) {
+  function tagEditor(asset,assets,{requiredTag,prefix='',suggestionsLabel='本篇标签'}={}) {
     const field=el('div','tag-editor'), input=el('input'), label=el('label','field-label','标签');
     label.htmlFor=input.id=prefix+'edit-tags'; input.autocomplete='off'; input.placeholder='输入标签，按回车添加，可用逗号分隔';
     const current=el('div','asset-tags'), choices=el('div','tag-choices'), entry=el('div','tag-entry');
@@ -642,7 +672,7 @@
         if (available.length===8) break;
       }
       choices.replaceChildren();
-      if (available.length) choices.append(el('span','meta','本篇标签'));
+      if (available.length) choices.append(el('span','meta',suggestionsLabel));
       for (const tag of available) {
         const add=action('#'+tag,()=>{input.value=tag;commit();input.focus();},'tag-choice');
         add.setAttribute('aria-label','添加标签 '+tag); choices.append(add);
@@ -679,7 +709,7 @@
     if(!state.viewer || !state.ready) throw new Error('请等待正文载入。');
     await state.viewer.goTo(asset.page||1);
     if(asset.type==='annotation' || asset.noteKind) await state.viewer.focusMark?.(asset.id);
-    if(matchMedia('(max-width:760px)').matches) $('viewer').scrollIntoView({block:'start',behavior:'smooth'});
+    if(matchMedia('(max-width:720px)').matches && layout.sidebar) workspaceUI.toggleSidebar();
   }
   function openMarkedAssets(ids,command='edit') {
     if (!state.doc) return;
@@ -697,7 +727,8 @@
     }
     modal(command==='delete'?'选择要删除的标注':'选择要编辑的标注',choices);
   }
-  function renderNotes() {
+  function renderNotes(page=state.viewer?.context().page || state.doc?.progress?.page || 1) {
+    notesPageNumber=page;
     const assets=state.doc?.assets||[], filter=$('asset-filter').value;
     const index=noteIndex(assets), tagFilter=$('asset-tag-filter');
     if (index!==sidebarIndex) {
@@ -710,22 +741,32 @@
       sidebarIndex=index;
     }
     const tagged=tagFilter.value?index.byTag.get(tagFilter.value).assets:index.sorted;
-    const selected=filter==='all'?tagged:tagged.filter(a=>(a.type===filter && !a.noteKind) || a.noteKind===filter ||
-      ((a.type==='annotation'||a.type==='note')&&a.group===filter)||(a.type==='annotation'&&a.style===filter));
-    $('note-count').textContent=assets.length; const list=$('asset-list'); list.replaceChildren();
+    const query=$('asset-query').value.trim().toLowerCase();
+    const selected=filter==='all' && !onlyThisPage && !query ? tagged : tagged.filter(a=>
+      (!onlyThisPage || a.page===page) &&
+      (filter==='all' || (a.type===filter && !a.noteKind) || a.noteKind===filter ||
+        ((a.type==='annotation'||a.type==='note')&&a.group===filter)||(a.type==='annotation'&&a.style===filter)) &&
+      (!query || window.paperSidebar.matchesNote(a,query,assetLabel(a))));
+    $('note-count').textContent=selected.length;
+    const list=$('asset-list'); list.replaceChildren();
     if(!selected.length) { list.append(empty(!assets.length?'选中原文可添加高亮或划线，也可以写下本页的想法。':'没有符合筛选条件的记录。')); return; }
     notesPage=Math.min(notesPage,Math.floor((selected.length-1)/pageSize));
     for(const a of selected.slice(notesPage*pageSize,(notesPage+1)*pageSize)) {
       const card=el('article','asset-card'), head=el('div','line-head');
       if(a.type==='annotation'||a.type==='note') card.dataset.group=a.group;
-      if(a.color) card.style.borderLeftColor=a.color;
-      head.append(el('strong','kind',assetLabel(a)),action('第 '+a.page+' 页',()=>locate(a),'cite')); card.append(head);
+      card.style.setProperty('--note-color',a.color || groupColors[a.group] || 'var(--purple)');
+      const pageButton=action('第 '+a.page+' 页',()=>locate(a),'cite');
+      window.paperSidebar.linkCard(card,pageButton);
+      head.append(el('strong','kind',assetLabel(a)),pageButton); card.append(head);
       if(a.quote) card.append(el('blockquote','',a.quote));
-      if(a.type==='qa' && a.answer) card.append(chatProse(a.question,'utterance'),answerBody(a.answer));
+      if(a.type==='qa' && a.answer) card.append(chatProse(a.question,'utterance'),answerBody(a.answer,a.page));
       if(a.captures?.length) card.append(historicalCaptures(state.doc.id,a.captures));
-      if(a.text && a.noteKind!=='sticky') card.append(el('p','',a.text.length>800 ? a.text.slice(0,800)+'…' : a.text));
-      if(a.tags?.length) card.append(tagList(a.tags,tag=>{notesPage=0;tagFilter.value=tagKey(tag);renderNotes();tagFilter.focus();}));
-      const ops=el('div','card-ops'); ops.append(action(a.noteKind==='sticky'?'打开便利贴':'编辑',()=>editAsset(a)),action('删除',()=>deleteAsset(a))); card.append(ops); list.append(card);
+      const pageLabel=a.type==='bookmark' && a.text===pageButton.textContent;
+      if(a.text && a.noteKind!=='sticky' && !pageLabel) card.append(el('p','',a.text.length>800 ? a.text.slice(0,800)+'…' : a.text));
+      const foot=el('div','note-footer');
+      if(a.tags?.length) foot.append(tagList(a.tags,tag=>{notesPage=0;tagFilter.value=tagKey(tag);renderNotes();tagFilter.focus();}));
+      const ops=el('div','card-ops'); ops.append(action(a.noteKind==='sticky'?'打开便利贴':'编辑',()=>editAsset(a)),action('删除',()=>deleteAsset(a)));
+      foot.append(ops); card.append(foot); list.append(card);
     }
     if (selected.length>pageSize) list.append(pageNavigation(notesPage,selected.length,p=>{notesPage=p;renderNotes();list.firstElementChild?.scrollIntoView({block:'nearest'});}));
   }
@@ -1053,7 +1094,7 @@
   }
   function focusChat() {
     if (!layout.sidebar) {layout.sidebar=true;updateReadingLayout();}
-    if(matchMedia('(max-width:760px)').matches) $('tab-chat').scrollIntoView({block:'start'});
+    if(matchMedia('(max-width:720px)').matches) $('reader-notebook').scrollTop=0;
     $(state.askMode==='agent'?'agent-question':'ask-text').focus();
   }
   function chatProse(text,cls) {
@@ -1061,8 +1102,12 @@
     if(window.paperProse) body.innerHTML=window.paperProse.render(text); else body.textContent=text;
     return body;
   }
-  function answerBody(text) {
+  function answerBody(text,origin) {
     const body=chatProse(text,'answer');
+    const back=action('返回提问页 · 第 '+origin+' 页',async()=>{
+      await locate({page:origin}); back.hidden=true;
+    },'cite answer-back');
+    back.hidden=true;
     const walker=document.createTreeWalker(body,NodeFilter.SHOW_TEXT), nodes=[];
     while(walker.nextNode()) {
       const n=walker.currentNode;
@@ -1071,7 +1116,13 @@
     for(const n of nodes) {
       const frag=document.createDocumentFragment(); let last=0;
       for(const m of n.data.matchAll(/\[p\.\s*(\d+)\]/gi)) {
-        const page=Number(m[1]); frag.append(n.data.slice(last,m.index),action('第 '+page+' 页',()=>locate({page}),'cite'));
+        const page=Number(m[1]);
+        frag.append(n.data.slice(last,m.index),action('第 '+page+' 页',async()=>{
+          if (!Number.isSafeInteger(page) || page<1 || page>state.viewer?.pageCount) throw new Error('这条引用超出了原文页码范围。');
+          await locate({page});
+          back.hidden=!origin || page===origin;
+          if (!back.hidden && !back.isConnected) body.append(back);
+        },'cite'));
         last=m.index+m[0].length;
       }
       frag.append(n.data.slice(last)); n.replaceWith(frag);
@@ -1093,7 +1144,7 @@
       card.append(head,chatProse(t.question,'utterance'));
       if(t.quote) card.append(el('blockquote','',t.quote));
       if(t.captures?.length) card.append(historicalCaptures(doc.id,t.captures));
-      card.append(el('strong','','AI 回答'),answerBody(t.answer));
+      card.append(el('strong','','AI 回答'),answerBody(t.answer,t.page));
       const kept=doc.assets.some(a=>a.type==='qa'&&a.question===t.question&&a.answer===t.answer&&a.page===t.page);
       const save=action(kept?'已收藏':'收藏到笔记',async()=>{
         save.disabled=true;
@@ -1344,7 +1395,7 @@
     line.append(input,save); box.append(label,line);
     box.onsubmit=async event=>{
       event.preventDefault(); save.disabled=true;
-      try { await rpc('renameDoc',{id:doc.id,title:input.value.trim()}); await refreshDoc(doc.id); $('paper-title').textContent=state.doc.title; closeModal(); }
+      try { await rpc('renameDoc',{id:doc.id,title:input.value.trim()}); await refreshDoc(doc.id); $('paper-title').textContent=$('paper-title').title=state.doc.title; closeModal(); }
       catch(err) {toast(errorMessage(err));} finally {save.disabled=false;}
     };
     const actions=el('div','dialog-actions');
@@ -1370,8 +1421,8 @@
   }
   function bind() {
     updateReadingLayout();
-    click('toggle-tools',()=>{layout.toolbar=!layout.toolbar;updateReadingLayout();});
-    click('toggle-notebook',()=>{layout.sidebar=!layout.sidebar;updateReadingLayout();});
+    click('toggle-tools',workspaceUI.toggleFocus);
+    click('toggle-notebook',workspaceUI.toggleSidebar);
     click('toggle-fullscreen',toggleReadingFullscreen);
     for (const [id,step] of [['compact-prev',-1],['compact-next',1]]) {
       click(id,()=>state.viewer?.goTo(state.viewer.context().page+step));
@@ -1402,6 +1453,17 @@
     click('shelf-docs',()=>changeShelf('docs')); click('shelf-assets',()=>changeShelf('assets'));
     $('library-query').oninput=()=>{state.shelfTicket++;state.assetPage=0;clearTimeout(state.searchTimer);state.searchTimer=setTimeout(wrap(renderShelf),150);};
     click('tab-notes',()=>setPane('notes')); click('tab-chat',()=>setPane('chat'));
+    click('tab-words',()=>setPane('words'));
+    click('words-settings',showWordbookSettings);
+    click('asset-page-only',()=>{
+      onlyThisPage=!onlyThisPage;
+      pressed('asset-page-only',onlyThisPage);
+      notesPage=0;renderNotes();
+    });
+    $('asset-query').oninput=()=>{
+      clearTimeout(notesSearchTimer);
+      notesSearchTimer=setTimeout(()=>{notesPage=0;renderNotes();},120);
+    };
     click('mode-agent',()=>setAskMode('agent')); click('mode-quick',()=>setAskMode('quick'));
     $('agent-form').onsubmit=e=>{e.preventDefault();void askAgent();};
     $('agent-question').onkeydown=e=>{if(e.key==='Enter' && !e.isComposing && (e.ctrlKey||e.metaKey)) {e.preventDefault();$('agent-form').requestSubmit();}};
@@ -1441,7 +1503,9 @@
       catch(e) {await loadShelf(); toast('未能打开这篇论文。'+errorMessage(e));}
     }
   }
-  const prefsReady=rpc('getPrefs').then(prefs=>{state.prefs=prefs||{};paintOptions();}).catch(()=>{});
+  const prefsReady=rpc('getPrefs').then(prefs=>{
+    state.prefs=prefs||{};libraryView.setView(state.prefs.shelfView);workspaceUI.restore(state.prefs);paintOptions();
+  }).catch(()=>{});
   applyGroups(groups);
   const groupsReady=rpc('getGroups').then(applyGroups).catch(()=>{});
   bind(); paintOptions();

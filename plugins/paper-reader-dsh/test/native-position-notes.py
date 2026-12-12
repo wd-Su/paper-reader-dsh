@@ -49,6 +49,7 @@ def exercise(page):
     def set_color(picker,value):
         picker.fill(value)
     stickytext="今天核对了实验方法。"+"\n这个假设还需要重复验证。"*220
+    f.locator("#reader-more-tools").click()
     f.locator('[data-r="sticky"]').click()
     f.locator(".pr-placement-target").click(position={"x":70,"y":105})
     set_color(dlg.locator('input[type="color"]'),"#215bb4")
@@ -137,11 +138,13 @@ def exercise(page):
     f.locator('[data-r="next"]').click()
     expect(f.locator('[data-r="page"]')).to_have_value("2")
     expect(textbox).to_have_count(0)
+    f.locator("#reader-more-tools").click()
     f.locator('[data-r="sticky"]').click()
     f.locator(".pr-placement-target").press("ArrowRight")
     f.locator(".pr-placement-target").press("Enter")
     save("扫描页也有位置")
     expect(sticky).to_have_count(1)
+    f.locator("#reader-more-tools").click()
     f.locator('[data-r="textbox"]').click()
     f.locator(".pr-placement-target").click(position={"x":50,"y":60})
     expect(size).to_have_value("18.5")
@@ -168,6 +171,7 @@ def exercise(page):
     editor.press("Escape")
     assert textbox.evaluate("node=>[node.style.left,node.style.top,node.style.width,node.style.height]")==remaining
     assert sticky.evaluate("node=>[node.style.left,node.style.top]")==first_position
+    f.locator("#reader-options").click()
     f.locator("#export-menu").click()
     with page.expect_download(timeout=45000) as saved:
         dlg.get_by_role("button",name="导出含笔记的 PDF",exact=False).click()
@@ -217,6 +221,7 @@ def exercise(page):
         f.get_by_role("menuitem",name="在此贴便利贴").click()
         save("页边")
         expect(sticky).to_have_count(1)
+        f.locator("#reader-more-tools").click()
         f.locator('[data-r="textbox"]').click()
         f.locator(".pr-placement-target").click(position={"x":80,"y":150})
         expect(size).to_have_value("18.5")

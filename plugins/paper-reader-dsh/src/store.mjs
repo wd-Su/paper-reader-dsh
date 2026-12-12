@@ -59,6 +59,8 @@ CREATE TABLE IF NOT EXISTS doc_images (
   size INTEGER NOT NULL, digest TEXT NOT NULL, updatedAt TEXT NOT NULL, data BLOB NOT NULL, PRIMARY KEY(doc,ref));
 CREATE TABLE IF NOT EXISTS prefs (id INTEGER PRIMARY KEY, data TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS annotation_groups (id TEXT PRIMARY KEY, label TEXT NOT NULL, color TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS shelf_info (
+  doc TEXT PRIMARY KEY REFERENCES docs(id) ON DELETE CASCADE, data TEXT NOT NULL);
 `;
 
 function transaction(db,work, mode = 'IMMEDIATE') {
@@ -128,10 +130,28 @@ function inspectFile(info, bytes) {
 }
 
 const summarySelect = `SELECT d.*,
+  (SELECT data FROM shelf_info WHERE doc=d.id) AS shelfInfo,
   (SELECT COUNT(*) FROM assets WHERE doc=d.id) AS assetCount,
   (SELECT COUNT(*) FROM turns WHERE doc=d.id) AS turnCount,
   (SELECT COUNT(*) FROM pages WHERE doc=d.id) AS indexedPageCount FROM docs d`;
-const summary = row => ({...row,progress:JSON.parse(row.progress)});
+const summary = ({shelfInfo,...row}) => ({...row,progress:JSON.parse(row.progress),...(shelfInfo && {shelfInfo:JSON.parse(shelfInfo)})});
+// Keep document organization out of both the bounded global preferences and
+// the reading timestamp. Starring an older paper must not change "continue".
+function setShelfInfo(db,{id,info},restoring=false) {
+  const current=docRow(db,id).shelfInfo;
+  if (!info || typeof info!=='object' || Array.isArray(info)) fail('无效的书库设置。');
+  const updatedAt=restoring ? normalizedDate(info.updatedAt,now()) : now();
+  if (restoring && current && current.updatedAt>=updatedAt) return current;
+  const {favorite=false,status='auto',folder='',tags=[]}={...current,...info};
+  if (typeof favorite!=='boolean') fail('收藏状态无效。');
+  if (!['auto','unread','reading','read'].includes(status)) fail('阅读状态无效。');
+  const normalized=string(folder,64,'文件夹名称').normalize('NFKC').trim();
+  if (normalized.length>64 || /[\u0000-\u001f\u007f]/u.test(normalized)) fail('文件夹名称无效。');
+  const value={favorite,status,folder:normalized,tags:assetTags.normalizeTags(tags),updatedAt};
+  db.prepare('INSERT INTO shelf_info(doc,data) VALUES (?,?) ON CONFLICT(doc) DO UPDATE SET data=excluded.data')
+    .run(id,JSON.stringify(value));
+  return value;
+}
 const parsedRows = rows => rows.map(row => JSON.parse(row.data));
 function docRow(db,id) {
   const row = db.prepare(summarySelect + ' WHERE d.id=?').get(key(id));
@@ -335,6 +355,7 @@ function restore(db,{backup}) {
   if (!existing || freshImport || existing.updatedAt <= date) db.prepare('UPDATE docs SET title=?,progress=?,createdAt=?,updatedAt=? WHERE id=?')
     .run(string(doc.title,32000,'标题',true),JSON.stringify(normalizedProgress({},doc.progress ?? {})),normalizedDate(doc.createdAt,date),date,id);
   if (!Array.isArray(doc.assets) || !Array.isArray(doc.threads)) fail('备份缺少笔记或会话列表。');
+  if (doc.shelfInfo!=null) setShelfInfo(db,{id,info:doc.shelfInfo},true);
   restoreGroups(db,doc.groups);
   const allowedGroups=groupIds(db);
   const getAsset = db.prepare('SELECT data FROM assets WHERE doc=? AND id=?');
@@ -745,7 +766,7 @@ const readers = {
   getPrefs,getGroups,
 };
 const writers = {
-  setPrefs:savePrefs,saveGroup,beginImport,finishImport,beginImage,restore,
+  setPrefs:savePrefs,saveGroup,beginImport,finishImport,beginImage,restore,setShelfInfo,
   abortImport(db,{token}) {
     db.prepare('DELETE FROM uploads WHERE token=?').run(key(token));
     return {ok:true};

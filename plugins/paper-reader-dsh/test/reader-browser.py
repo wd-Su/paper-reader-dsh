@@ -96,6 +96,7 @@ def check_ocr_selection(tab, frame):
         span.dblclick(position={"x": 12, "y": 8})
         assert not dialog.is_visible()
         assert frame.evaluate("getSelection().toString().trim()") == "Searchable"
+        frame.locator('[data-r="selectionMore"]').click()
         frame.locator('[data-r="evidence"]').click()
         assert frame.evaluate("saved.quote") == "Searchable" and frame.evaluate("saved.page") == n
         box = span.bounding_box()
@@ -104,6 +105,7 @@ def check_ocr_selection(tab, frame):
         tab.mouse.down()
         tab.mouse.move(box["x"] + box["width"] - 1, middle, steps=10)
         tab.mouse.up()
+        frame.locator('[data-r="selectionMore"]').click()
         frame.locator('[data-r="evidence"]').click()
         quote = frame.evaluate("saved.quote")
         assert "scan text" in quote, quote
@@ -114,6 +116,7 @@ def check_ocr_selection(tab, frame):
         label.dblclick(position={"x": 8, "y": 6})
         assert frame.evaluate("getSelection().toString().trim()") == "Photo"
         assert not dialog.is_visible()
+        frame.locator('[data-r="selectionMore"]').click()
         frame.locator('[data-r="evidence"]').click()
         tab.mouse.move(*point(310, 135))
         assert "pr-over-figure" in sheet.get_attribute("class")
@@ -224,10 +227,10 @@ def check(browser):
     onBookmark:x=>window.bookmark=x,onMarkClick:id=>window.picked=id});</script></body></html>"""
     inner = inner.replace("JS", (ROOT / "ui/reader.js").read_text("utf-8"))
     scripts = ["vendor/notes/markdown-it.js", "vendor/notes/katex.js",
-               "vendor/notes/texmath.js", "prose.js", "pdf-figures.js", "page-text.cjs","asset-tags.cjs","mark-geometry.cjs","markdown-figures.js", "figure-viewer.js"]
+               "vendor/notes/texmath.js", "prose.js", "pdf-figures.js", "page-text.cjs","asset-tags.cjs","mark-geometry.cjs","markdown-figures.js", "figure-viewer.js","selection.js"]
     inner = inner.replace("VENDOR", "".join("<script>" + (ROOT / "ui" / name)
                         .read_text("utf-8").replace("</script", "<\\/script") + "</script>" for name in scripts))
-    inner = inner.replace("CSS", (ROOT / "ui/reader.css").read_text("utf-8"), 1)
+    inner = inner.replace("CSS", "".join((ROOT / "ui" / name).read_text("utf-8") for name in ["reader.css","selection.css"]), 1)
     p.set_content('<iframe style="border:0;width:100%;height:100%" sandbox="allow-scripts" srcdoc="' +
                   html.escape(inner, quote=True) + '"></iframe>')
     frame = p.frames[-1]
@@ -242,6 +245,7 @@ def check(browser):
       const word = text => [...document.querySelectorAll('.pr-pdf-text span')].find(s=>s.textContent===text).firstChild;
       getSelection().setBaseAndExtent(word('multi'),0,word('nextline'),8);
     }""")
+    frame.locator('[data-r="selectionMore"]').click()
     frame.locator('[data-r="evidence"]').click()
     saved_rects = frame.evaluate("saved.anchor.rects")
     assert len(saved_rects) == 3, saved_rects
@@ -261,7 +265,7 @@ def check(browser):
     assert frame.locator('[data-mark="old-pdf"]').count() == 3
     frame.evaluate("v.setMarks([])")
     assert frame.locator(".pr-canvas").evaluate("(c)=>c.getContext('2d').getImageData(0,0,c.width,c.height).data.some((x,i)=>i%4!==3 && x<100)")
-    assert frame.locator(".pr-canvas").evaluate("c=>[...c.getContext('2d').getImageData(0,0,1,1).data]") == [240, 241, 245, 255]
+    assert frame.locator(".pr-canvas").evaluate("c=>[...c.getContext('2d').getImageData(0,0,1,1).data]") == [255, 255, 255, 255]
     translate = frame.get_by_role("button", name="翻译", exact=True)
     assert not translate.is_visible()
     frame.evaluate("""() => {
@@ -288,6 +292,7 @@ def check(browser):
       const range=document.createRange();range.selectNodeContents(span);
       const s=window.getSelection();s.removeAllRanges();s.addRange(range);
     }""")
+    frame.locator('[data-r="selectionMore"]').click()
     picker = frame.get_by_role("combobox", name="标记样式")
     assert picker.input_value() == "highlight"
     frame.evaluate("v.setDefaultMarkStyle('underline')")
@@ -371,6 +376,7 @@ def check(browser):
       const r=document.createRange();r.setStart(n,2);r.setEnd(n,4);
       const s=window.getSelection();s.removeAllRanges();s.addRange(r);
     }""")
+    frame.locator('[data-r="selectionMore"]').click()
     frame.locator('[data-r="evidence"]').click()
     frame.evaluate("v.setMarks([{...saved,id:'e1',type:'annotation'}])")
     assert frame.locator(".pr-evidence").count()
@@ -380,14 +386,30 @@ def check(browser):
     assert frame.locator(".pr-stage").evaluate("x=>x.scrollWidth<=x.clientWidth+1")
     md = "Different meaning of the **bank**.\n\n" + ("Earlier material. " * 56) + "\n\nThe river **bank** floods in spring."
     frame.evaluate("data=>v.open({kind:'markdown',data})", md)
+    height=frame.locator('.pr-stage').evaluate('stage=>stage.clientHeight')
     frame.evaluate("""() => {
       const text=document.querySelectorAll('.pr-prose strong')[1].firstChild;
+      text.parentElement.scrollIntoView({block:'center'});
       getSelection().setBaseAndExtent(text,0,text,4);
     }""")
+    bar=frame.locator('[data-r="actions"]')
+    first=bar.locator('.pr-selection-row button').first
+    expect(first).to_have_attribute('data-r','translate')
+    assert frame.locator('.pr-stage').evaluate('stage=>stage.clientHeight')==height
+    assert bar.evaluate("""el=>{
+      const menu=el.getBoundingClientRect(),range=getSelection().getRangeAt(0).getBoundingClientRect();
+      return menu.left>=0 && menu.right<=innerWidth && menu.top>=0 && menu.bottom<=innerHeight &&
+        (menu.top>=range.bottom || menu.bottom<=range.top);
+    }""")
+    frame.locator('.pr-stage').evaluate('stage=>stage.scrollTop=0')
+    expect(bar).to_be_hidden()
+    frame.locator('.pr-prose strong').last.evaluate("el=>el.scrollIntoView({block:'center'})")
+    expect(bar).to_be_visible()
     translate.click()
     repeated = frame.evaluate("translations[1]")
     assert repeated["text"] == "bank" and len(repeated["context"]) <= 600
     assert "The river bank floods" in repeated["context"] and "Different meaning" not in repeated["context"]
+    frame.locator('[data-r="selectionMore"]').click()
     frame.locator('[data-r="evidence"]').click()
     assert frame.evaluate("saved.quote") == "bank"
     assert not translate.is_visible() and frame.evaluate("translations.length") == 2
@@ -401,6 +423,8 @@ def check(browser):
       }));
       return Math.max(...oldRangeRects.map(b=>b.width));
     }""")
+    expect(first).to_have_attribute('data-r','markChoice')
+    frame.locator('[data-r="selectionMore"]').click()
     frame.locator('[data-r="evidence"]').click()
     lines = frame.evaluate("saved.anchor.rects")
     assert len(lines) == 2 and max(line["width"] for line in lines) < ancestor_width * .75, lines

@@ -16,7 +16,7 @@
         window.dispatchEvent(new Event('paper-reader:fullscreen-ended'));
         return;
       }
-      if (data?.event === 'translation-saved' || data?.event === 'manual-translation') {
+      if (['translation-saved','manual-translation','wordbook-changed','translation-closed'].includes(data?.event)) {
         window.dispatchEvent(new CustomEvent('paper-reader:'+data.event,{detail:data}));
         return;
       }
@@ -32,6 +32,12 @@
   if (handshake && parent !== window) parent.postMessage({ type: 'paper-reader:ready', handshake }, '*');
   window.paperReader = {
     ready,
+    moveTranslationCard(cardId,viewportAnchor,theme) {
+      channel?.postMessage({method:'moveTranslationCard',cardId,viewportAnchor,theme});
+    },
+    dismissTranslationCard(cardId) {
+      channel?.postMessage({method:'dismissTranslationCard',cardId});
+    },
     async call(method, params = {}) {
       if (!handshake) throw new Error('请从 DSH 首页的「论文阅读」打开此页面。');
       await ready;

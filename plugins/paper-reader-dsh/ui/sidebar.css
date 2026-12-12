@@ -1,0 +1,106 @@
+/* Notes, locally saved translations and questions share one reading sidebar. */
+#reader-notebook{scroll-padding-top:54px;overscroll-behavior:contain;font-size:14px}
+.notebook-tabs{gap:clamp(15px,2.5vw,26px)}
+.notebook-tabs button{padding:14px 2px 12px;font-weight:500;border-bottom-width:2px}
+.notebook-tabs button[aria-pressed=true]{font-weight:600}
+.notebook-tabs #note-count{font-size:12px;font-variant-numeric:tabular-nums}
+.notebook-tabs button:hover{color:var(--purple)}
+.notebook :is(.note-actions,.word-actions){
+  display:flex;align-items:center;gap:3px;flex-wrap:wrap;padding:10px 0 8px;
+}
+.notebook :is(.note-actions,.word-actions) button,#asset-page-only{
+  display:inline-flex;align-items:center;gap:4px;min-height:29px;padding:5px 6px;
+  color:var(--muted);font-size:12px;font-weight:500;border:0;white-space:nowrap;
+}
+.notebook #new-note,#asset-page-only[aria-pressed=true]{background:var(--tint);color:var(--purple)}
+.notebook #new-note svg{width:15px;height:15px;fill:none;stroke:currentColor;stroke-width:1.55;stroke-linejoin:round}
+.notebook #note-groups,.word-actions #words-refresh{margin-left:auto}
+.notebook #new-note:hover,#asset-page-only[aria-pressed=true]:hover{background:color-mix(in srgb,var(--purple) 20%,var(--surface))}
+.notebook-search{display:flex;align-items:center;gap:6px}
+.notebook-search input,.notebook .asset-filters select{
+  min-width:0;flex:1;font-size:12px;padding:6px 7px;border:1px solid var(--edge);
+  border-radius:6px;color:var(--ink);background:var(--surface);height:32px;
+}
+.notebook :is(input,textarea)::placeholder{color:var(--muted);opacity:.95}
+#asset-page-only[aria-pressed=true]{box-shadow:inset 0 0 0 1px currentColor}
+.notebook .asset-filters{margin-top:6px}
+.notebook .asset-filters select{height:28px;padding-block:3px;border-color:transparent;background:var(--bg)}
+.notebook .asset-filters select:hover{border-color:var(--edge)}
+.notebook :is(.card-list,.turns){grid-template-columns:minmax(0,1fr);gap:0}
+.notebook .card-list{margin-top:3px}
+.notebook .empty{margin-top:5px;padding:16px 4px;font-size:13px;text-align:left}
+.notebook :is(.asset-card,.word-entry,.turn){
+  position:relative;min-width:0;padding:14px 1px;border:0;border-bottom:1px solid var(--edge);
+  border-radius:0;overflow-wrap:anywhere;
+}
+.notebook :is(.asset-card,.word-entry,.turn):last-child{border-bottom:0}
+.notebook .asset-card{border-left-color:var(--note-color);padding-bottom:9px}
+.notebook :is(.asset-card,.word-entry){cursor:pointer}
+.notebook .asset-card .kind{
+  display:flex;align-items:center;gap:7px;min-width:0;color:var(--ink);font-size:12px;
+  font-weight:500;letter-spacing:normal;
+}
+.notebook .asset-card .kind::before{
+  content:"";display:block;flex:none;width:8px;height:8px;border-radius:50%;background:var(--note-color);
+  box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--ink) 18%,transparent);
+}
+.notebook :is(.asset-card,.word-entry) .line-head{align-items:baseline}
+.notebook .line-head>.cite{
+  flex:none;margin-left:auto;background:transparent;color:var(--muted);font-weight:400;
+  font-size:12px;font-variant-numeric:tabular-nums;
+}
+.notebook :is(.asset-card,.word-entry):is(:hover,:focus-within) .line-head>.cite,
+.notebook .line-head>.cite:hover{color:var(--purple);background:var(--tint)}
+.notebook .asset-card>blockquote{border-color:var(--note-color)}
+.notebook :is(.asset-card,.word-entry,.turn) :is(blockquote,p){font-size:13px;line-height:1.7}
+.notebook .note-footer,.notebook .note-footer .card-ops{display:flex;align-items:center;gap:3px;flex-wrap:wrap}
+.notebook .note-footer{margin-top:4px}
+.notebook .note-footer .card-ops{margin:0 0 0 auto;gap:0}
+.notebook .note-footer .asset-tags{margin-top:0}
+.notebook .note-footer .tag-chip{
+  background:var(--bg);border-color:transparent;color:var(--muted);border-radius:4px;padding:1px 5px;
+}
+.notebook .note-footer .tag-chip:hover{color:var(--purple);background:var(--tint)}
+.notebook .card-ops button{padding:3px 6px;border:0}
+.notebook .card-ops button:last-child{color:var(--muted)}
+@media (hover:hover) and (pointer:fine) {
+  .notebook .asset-card:not(:hover,:focus-within) .card-ops{opacity:0}
+}
+
+/* Paper-specific wordbook. Text, context and phonetic annotations remain selectable. */
+.word-actions strong{font-size:13px;font-weight:500}
+#words-status{overflow-wrap:anywhere;margin-top:14px;line-height:1.7}
+#words-status:empty{display:none}
+.word-entry-title{white-space:pre-wrap;font-weight:600;font-size:15px}
+.word-phonetic{color:var(--muted);font:14px/1.5 "Segoe UI","Microsoft YaHei UI",sans-serif}
+.word-meaning{margin-top:5px;white-space:pre-wrap}
+.word-context{font-size:12px;margin-top:6px;color:var(--muted)}
+.word-context summary{cursor:pointer;width:max-content}
+.word-context summary:hover{color:var(--purple)}
+.word-context blockquote{margin-bottom:0;border-color:var(--teal);cursor:text}
+#words-paging{display:flex;justify-content:space-between;margin:10px 0}
+#words-paging button:disabled{cursor:default}
+
+/* Compact reference chips end the reading detour at the question's original page. */
+.notebook .ask-modes{background:var(--bg);border:0}
+.notebook .ask-modes button{color:var(--muted);padding:7px 4px}
+.notebook .ask-modes button[aria-pressed=true]{
+  background:var(--surface);color:var(--purple);box-shadow:0 1px 4px color-mix(in srgb,var(--ink) 8%,transparent);
+}
+.notebook .agent-location{background:var(--bg);border-left:2px solid var(--teal);border-radius:0 6px 6px 0}
+.notebook :is(select,textarea,input:not([type])){font-size:13px;border-color:var(--edge)}
+.notebook .field-label{font-weight:500}
+.notebook .agent-help{line-height:1.7;margin:12px 0}
+.notebook .turn .utterance{padding:7px 11px;border-radius:8px;background:var(--bg);font-weight:400}
+.notebook .turn :is(.utterance,.answer){margin-block:6px 12px}
+.notebook .answer .cite{
+  border:0;margin:0 2px;background:var(--tint);color:var(--purple);font-weight:500;
+  white-space:nowrap;padding:3px 6px;border-radius:5px;
+}
+.notebook .answer .cite:hover{box-shadow:inset 0 0 0 1px var(--purple)}
+.notebook .answer .answer-back{display:block;margin:9px 0}
+.notebook .turn>.quiet{padding:4px 0;border:0;color:var(--purple);font-size:12px}
+@media (pointer:coarse){
+  .notebook .card-ops button,.notebook .note-actions button,.notebook .word-actions button,
+  .notebook #asset-page-only,.notebook .line-head>.cite{min-height:36px}
+}

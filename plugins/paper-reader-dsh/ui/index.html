@@ -6,50 +6,114 @@
   <title>论文阅读</title>
   <link rel="stylesheet" href="./style.css">
   <link rel="stylesheet" href="./reader.css">
+  <link rel="stylesheet" href="./workspace.css">
+  <link rel="stylesheet" href="./library.css">
+  <link rel="stylesheet" href="./sidebar.css">
+  <link rel="stylesheet" href="./selection.css">
 </head>
 <body>
   <header class="topbar">
     <div class="brand"><span class="book-logo" aria-hidden="true"></span><strong>论文阅读</strong><span class="crumb" id="crumb">我的书库</span></div>
-    <button id="back-dsh" class="quiet">返回 DSH <span aria-hidden="true">↗</span></button>
+    <div class="row library-controls" id="library-controls">
+      <button id="library-theme" class="quiet" aria-label="切换界面主题" title="切换界面主题"></button>
+      <button id="back-dsh" class="quiet" title="返回 DSH" aria-label="返回 DSH"><span>返回 DSH</span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 18 18 6M7 6h11v11"/></svg></button>
+    </div>
   </header>
   <main id="library" class="library">
-    <section class="hero">
-      <div class="hero-copy">
-        <div class="section-name"><span class="short-rule"></span> 我的书库</div>
+    <section id="shelf-resume" aria-labelledby="hero-title">
+      <div id="resume-cover" aria-hidden="true"></div>
+      <div class="resume-copy">
+        <div class="resume-caption" hidden>上次读到</div>
         <h1 id="hero-title">正在打开书库…</h1>
         <p id="hero-detail">正在读取本机保存的论文。</p>
-        <div class="row"><button id="hero-action" class="primary" disabled>导入论文</button><button id="hero-extra" class="secondary" disabled>打开阅读示例</button></div>
       </div>
-      <div class="paper-art" aria-hidden="true"><div class="sheet rear"></div><div class="sheet front"><i></i><b></b><b></b><em></em><b></b><b></b><em></em><b></b></div><div class="art-tag evidence">证据</div><div class="art-tag question">疑问</div></div>
+      <div class="row" id="resume-buttons"><button id="hero-action" class="primary" disabled>导入论文</button><button id="hero-extra" class="secondary" disabled>打开阅读示例</button></div>
     </section>
     <section class="shelf">
-      <div class="shelf-head"><div class="tabs" role="group" aria-label="书库视图"><button id="shelf-docs" aria-pressed="true">全部论文</button><button id="shelf-assets" aria-pressed="false">阅读资产</button></div><div class="row"><button id="shelf-groups" class="quiet">管理分类</button><button id="wordbook-settings" class="quiet">词库设置</button><button id="restore" class="quiet">恢复备份</button></div></div>
-      <div class="shelf-tools"><label class="searchbox"><span aria-hidden="true">⌕</span><input id="library-query" type="search" placeholder="搜索论文名称" aria-label="搜索论文名称"></label><span id="shelf-count" class="count"></span></div>
+      <div class="shelf-head">
+        <div class="tabs" role="group" aria-label="书库视图"><button id="shelf-docs" aria-pressed="true">全部论文</button><button id="shelf-assets" aria-pressed="false">阅读资产</button></div>
+        <div class="row"><button id="shelf-groups" class="quiet">管理分类</button><button id="wordbook-settings" class="quiet">词库设置</button><button id="restore" class="quiet">恢复备份</button></div>
+      </div>
+      <div class="shelf-tools">
+        <label class="searchbox"><svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="8.5" cy="8.5" r="6"/><path d="m13 13 5 5"/></svg><input id="library-query" type="search" placeholder="搜索论文名称" aria-label="搜索论文名称"></label>
+        <span id="shelf-count" class="count"></span>
+        <div id="shelf-options" role="group" aria-label="论文筛选与视图" hidden>
+          <button type="button" id="shelf-favorites" aria-pressed="false" class="quiet">收藏</button>
+          <button type="button" id="shelf-filter-toggle" aria-expanded="false" aria-controls="shelf-filters" class="quiet"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M2 5h16M5 10h10M8 15h4"/></svg>筛选</button>
+          <button type="button" id="shelf-view-list" aria-label="列表视图" title="列表视图" aria-pressed="true" class="quiet"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 4h1m3 0h10M3 10h1m3 0h10M3 16h1m3 0h10"/></svg></button>
+          <button type="button" id="shelf-view-grid" aria-label="网格视图" title="网格视图" aria-pressed="false" class="quiet"><svg viewBox="0 0 20 20" aria-hidden="true"><rect x="2.5" y="2.5" width="6" height="6" rx="1"/><rect x="11.5" y="2.5" width="6" height="6" rx="1"/><rect x="2.5" y="11.5" width="6" height="6" rx="1"/><rect x="11.5" y="11.5" width="6" height="6" rx="1"/></svg></button>
+        </div>
+      </div>
+      <div id="shelf-filters" role="group" aria-label="筛选论文" hidden>
+        <select id="shelf-status" aria-label="阅读状态"><option value="">全部状态</option><option value="unread">未读</option><option value="reading">阅读中</option><option value="read">已读</option></select>
+        <select id="shelf-folder" aria-label="文件夹"></select>
+        <select id="shelf-tag" aria-label="论文标签"></select>
+        <button type="button" id="shelf-reset" class="quiet">重置筛选</button>
+      </div>
       <div id="shelf-list" class="shelf-list" aria-live="polite"></div>
     </section>
+    <div class="shelf-drop" aria-hidden="true">松开即可导入论文</div>
   </main>
   <main id="workspace" hidden>
-    <div class="paper-head"><button id="to-library" class="quiet">‹ 书库</button><div class="paper-title"><span id="paper-format"></span><h1 id="paper-title"></h1></div><button id="manage-doc" class="quiet small">管理</button><button id="export-menu" class="secondary small">导出</button>
+    <div class="paper-head">
+      <button id="to-library" class="layout-toggle" title="返回书库" aria-label="返回书库"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4v16m4-16v16m4-13v13m3-16 5 16"/></svg><span>书库</span></button>
+      <div class="paper-title"><h1 id="paper-title"></h1><span class="sr" id="paper-format"></span></div>
+      <div id="toolbar-slot"></div>
       <div class="reading-controls" role="group" aria-label="阅读布局">
         <div class="compact-paging" id="compact-paging" hidden>
           <button type="button" id="compact-prev" class="quiet" aria-label="上一页">‹</button><span id="compact-page"></span><button type="button" id="compact-next" class="quiet" aria-label="下一页">›</button>
         </div>
-        <button id="toggle-tools" class="layout-toggle" type="button" aria-expanded="true" aria-controls="paper-reader-tools"><svg viewBox="0 0 20 20" aria-hidden="true"><rect x="2" y="3" width="16" height="14" rx="2"/><path d="M2 8h16"/></svg>工具栏</button>
-        <button id="toggle-notebook" class="layout-toggle" type="button" aria-expanded="true" aria-controls="reader-notebook"><svg viewBox="0 0 20 20" aria-hidden="true"><rect x="2" y="3" width="16" height="14" rx="2"/><path d="M12 3v14"/></svg>侧栏</button>
+        <button id="toggle-tools" class="layout-toggle" type="button" aria-pressed="false" aria-controls="paper-reader-tools reader-notebook"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 9V6a3 3 0 0 1 3-3h3m6 0h3a3 3 0 0 1 3 3v3M3 15v3a3 3 0 0 0 3 3h3m6 0h3a3 3 0 0 0 3-3v-3"/><circle cx="12" cy="12" r="3"/></svg><span>专注</span></button>
+        <button id="toggle-notebook" class="layout-toggle" type="button" aria-expanded="true" aria-controls="reader-notebook"><svg viewBox="0 0 20 20" aria-hidden="true"><rect x="2" y="3" width="16" height="14" rx="2"/><path d="M12 3v14"/></svg><span>侧栏</span></button>
         <button id="toggle-fullscreen" class="layout-toggle" type="button" aria-pressed="false"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M7 3H3v4m10-4h4v4M3 13v4h4m10-4v4h-4"/></svg><span>全屏</span></button>
+        <button id="reader-options" class="layout-toggle" title="更多操作" aria-label="更多操作" aria-expanded="false" aria-controls="paper-options"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="1.25"/><circle cx="12" cy="12" r="1.25"/><circle cx="19" cy="12" r="1.25"/></svg></button>
+      </div>
+      <div id="paper-options" class="reader-popover" hidden>
+        <div id="reader-themes" role="group" aria-label="阅读主题"></div>
+        <button id="manage-doc"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m4 16 12-12 4 4-12 12H4zM13 7l4 4"/></svg>管理论文</button>
+        <button id="export-menu"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4"/></svg>导出与备份</button>
       </div>
     </div>
     <div class="reading-layout">
       <section class="viewer-panel" aria-label="论文正文"><div id="viewer"></div></section>
+      <div id="sidebar-grip" tabindex="0" role="separator" aria-orientation="vertical" aria-label="调整侧栏宽度" aria-controls="reader-notebook" title="拖动调整宽度 · 双击复原"></div>
       <aside id="reader-notebook" class="notebook">
-        <div class="notebook-tabs tabs" role="group" aria-label="阅读侧栏"><button id="tab-notes" aria-pressed="true">阅读笔记 <span id="note-count"></span></button><button id="tab-chat" aria-pressed="false">问 AI</button></div>
+        <div class="notebook-tabs tabs" role="group" aria-label="阅读侧栏">
+          <button id="tab-notes" aria-pressed="true" aria-controls="notes-pane">笔记 <span id="note-count"></span></button>
+          <button id="tab-words" aria-pressed="false" aria-controls="words-pane">词库</button>
+          <button id="tab-chat" aria-pressed="false" aria-controls="chat-pane">问 AI</button>
+        </div>
         <section id="notes-pane">
-          <div class="note-actions"><button id="new-note" class="primary small">写笔记</button><button id="new-bookmark" class="secondary small">加书签</button><button id="note-groups" class="quiet small">管理分类</button></div>
+          <div class="note-actions">
+            <button id="new-note" class="quiet small"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 4H4a1 1 0 0 0-1 1v11a1 1 0 0 0 1 1h11a1 1 0 0 0 1-1v-6M8 12l1-3 7-7 2 2-7 7z"/></svg>写笔记</button>
+            <button id="new-bookmark" class="quiet small">加书签</button>
+            <button id="note-groups" class="quiet small">管理分类</button>
+          </div>
+          <div class="notebook-search">
+            <input type="search" maxlength="120" id="asset-query" placeholder="搜索本篇笔记" aria-label="搜索本篇笔记">
+            <button id="asset-page-only" class="quiet small" aria-pressed="false" aria-controls="asset-list">只看本页</button>
+          </div>
           <div class="asset-filters">
             <label class="sr" for="asset-filter">筛选阅读笔记</label><select id="asset-filter"><option value="all">全部记录</option><optgroup id="asset-group-filter" label="批注分类"></optgroup><optgroup label="记录类型"><option value="sticky">便利贴</option><option value="textbox">文本框</option><option value="ink">自由画线</option><option value="note">独立笔记</option><option value="bookmark">书签</option><option value="qa">收藏问答</option></optgroup><optgroup id="asset-style-filter" label="标记样式"></optgroup></select>
             <select id="asset-tag-filter" aria-label="按标签筛选" hidden><option value="">全部标签</option></select>
           </div>
           <div id="asset-list" class="card-list"></div>
+        </section>
+        <section id="words-pane" hidden>
+          <div class="word-actions">
+            <strong>本篇词库</strong>
+            <button class="quiet small" type="button" id="words-refresh">刷新</button>
+            <button class="quiet small" type="button" id="words-settings">词库设置</button>
+          </div>
+          <div class="notebook-search">
+            <input type="search" maxlength="120" id="words-query" placeholder="搜索词句、释义或原文" aria-label="搜索本篇词库">
+          </div>
+          <p id="words-status" class="meta" role="status"></p>
+          <div id="words-list"></div>
+          <nav id="words-paging" aria-label="本篇词库分页" hidden>
+            <button id="words-prev" type="button" class="quiet small">上一批</button>
+            <button id="words-next" type="button" class="quiet small">继续查看</button>
+          </nav>
         </section>
         <section id="chat-pane" hidden>
           <div class="ask-modes" role="group" aria-label="问答方式">
@@ -108,7 +172,11 @@
   <script src="./capture.js" defer></script>
   <script src="./position-notes.js" defer></script>
   <script src="./ink-notes.js" defer></script>
+  <script src="./selection.js" defer></script>
   <script src="./reader.js" defer></script>
+  <script src="./library.js" defer></script>
+  <script src="./sidebar.js" defer></script>
+  <script src="./workspace.js" defer></script>
   <script src="./app.js" defer></script>
 </body>
 </html>

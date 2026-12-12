@@ -32,10 +32,10 @@ def exercise(browser):
     page=browser.new_page(viewport={'width':890,'height':750},has_touch=True)
     page.expose_function('asset',fixtures['get_asset'])
     sources=['vendor/notes/markdown-it.js','vendor/notes/katex.js','vendor/notes/texmath.js','prose.js',
-             'pdf-figures.js','page-text.cjs','asset-tags.cjs','mark-geometry.cjs','markdown-figures.js','figure-viewer.js','capture.js','reader.js']
+             'pdf-figures.js','page-text.cjs','asset-tags.cjs','mark-geometry.cjs','markdown-figures.js','figure-viewer.js','capture.js','selection.js','reader.js']
     scripts=''.join('<script>'+(ROOT/'ui'/name).read_text('utf-8').replace('</script','<\\/script')+'</script>' for name in sources)
     source=('<html><meta charset="utf-8"><style>body{margin:0}#reader{height:100vh}'+
-            (ROOT/'ui/reader.css').read_text('utf-8')+'</style><main id="reader"></main>'+scripts+
+            (ROOT/'ui/reader.css').read_text('utf-8')+(ROOT/'ui/selection.css').read_text('utf-8')+'</style><main id="reader"></main>'+scripts+
             '<script>window.shots=[];window.v=createPaperReader(document.querySelector("main"),{loadPdfAsset:window.asset,onCapture:x=>shots.push(x)});</script></html>')
     page.set_content('<iframe sandbox="allow-scripts" style="border:0;width:840px;height:680px" srcdoc="'+html.escape(source,quote=True)+'"></iframe>')
     frame=page.frames[-1]

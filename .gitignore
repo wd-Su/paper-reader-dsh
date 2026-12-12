@@ -8,14 +8,45 @@ output/
 .draft/
 *.tgz
 *.log
+.npmrc
+*.tsbuildinfo
+.vscode/
+.idea/
+.venv/
+.cache/
+test-results/
+playwright-report/
 .DS_Store
 Thumbs.db
 
 # Library, wordbook and local Harness configuration
 .dsh/
+PaperReaderDSH/
+paper-reader-data/
 entries/
+wordbook.json
+*.jsonl
+*.pdf
+!**/test/fixtures/*.pdf
+!**/test/fixtures/*.jsonl
+*.reader.backup
+*.reader.json
+*.sqlite
+*.sqlite-*
 *.sqlite3
 *.sqlite3-*
+*.db
+*.db-*
+*.pem
+*.key
+*.pfx
+.envrc
 .env
 .env.*
 !.env.example
+
+# Distributable archives belong in Releases. Keep both plugins' client.js files.
+*.zip
+*.7z
+*.tar.gz
+*.sha256

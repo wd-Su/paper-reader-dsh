@@ -99,6 +99,7 @@ def check_annotation(panel):
 
 
 def export_from_menu(page, panel, label):
+    panel.locator("#reader-options").click()
     panel.locator("#export-menu").click()
     with page.expect_download(timeout=IMPORT_TIMEOUT) as saved:
         panel.get_by_role("button", name=re.compile(label)).click()
@@ -177,6 +178,7 @@ def exercise(directory):
         assert exported.suggested_filename == "Large OCR.pdf.reader.backup"
         backup = directory / exported.suggested_filename
         exported.save_as(backup)
+        panel.locator("#reader-options").click()
         panel.locator("#manage-doc").click()
         panel.get_by_role("button", name="从书库移除论文").click()
         panel.get_by_role("button", name="移除论文和阅读记录").click()

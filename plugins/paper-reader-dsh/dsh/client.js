@@ -11,7 +11,8 @@ window.__ModuleLoader__.load({
       'list', 'get', 'readFile', 'importFile', 'beginImport', 'importChunk', 'finishImport', 'abortImport', 'progress',
       'saveAsset', 'removeAsset', 'newThread', 'deleteThread', 'exportMarkdown', 'backup', 'restore',
       'getPrefs','setPrefs','getGroups','saveGroup','renameDoc','deleteDoc','searchAssets', 'indexPages', 'readPages', 'readerAsset',
-      'beginImage','saveImage','readImage', 'beginPdfExport','readPdfExport','finishPdfExport','wordbookSettings', ...modelMethods
+      'beginImage','saveImage','readImage', 'beginPdfExport','readPdfExport','finishPdfExport',
+      'wordbookSettings','paperWords','setShelfInfo', ...modelMethods
     ]);
 
     function activeRoute(ctx) {
@@ -176,7 +177,7 @@ window.__ModuleLoader__.load({
       return result.value;
     }
 
-    function translateSelection(wordbook,params,onManual) {
+    function translateSelection(wordbook,params,frame,notify,onManual) {
       const { id, title, page, text, context, annotation } = params || {};
       if (typeof id !== 'string' || !/^[a-f0-9]{64}$/.test(id) || !Number.isSafeInteger(page) || page < 1 ||
           typeof text !== 'string' || !text.trim()) {
@@ -188,6 +189,9 @@ window.__ModuleLoader__.load({
         pagePath: 'paper-reader://document/' + id + '#page=' + page,
       };
       wordbook.openPaper({...detail, annotationSaved:params.annotationSaved,
+        cardId:params.cardId, viewportAnchor:params.viewportAnchor,theme:params.theme,
+        onClose:()=>notify({event:'translation-closed',cardId:params.cardId}),
+        onRecorded:()=>notify({event:'wordbook-changed',docId:id}),
         onManual:()=>onManual({docId:id,page,annotation}),
         async onAnnotate(entry) {
           const note=[entry.phonetic,entry.translation].filter(Boolean).join('\n');
@@ -196,7 +200,7 @@ window.__ModuleLoader__.load({
           }});
           window.dispatchEvent(new CustomEvent('paper-reader:translation-saved',{detail:{docId:id,asset}}));
         },
-      });
+      },frame);
       return {accepted:true};
     }
 
@@ -322,8 +326,15 @@ window.__ModuleLoader__.load({
               event.data?.type !== 'paper-reader:ready' || event.data.handshake !== nonce || channel) return;
           channel = new MessageChannel();
           let launch = takeLaunch();
+          const notify=message=>{if (active) channel.port1.postMessage(message);};
           channel.port1.onmessage = async ({ data }) => {
             if (!active || !data) return;
+            if (data.method === 'moveTranslationCard') {
+              wordbook.movePaper(frame.current,data.cardId,data.viewportAnchor,data.theme);return;
+            }
+            if (data.method === 'dismissTranslationCard') {
+              wordbook.dismissPaper(frame.current,data.cardId);return;
+            }
             if (data.method === 'back') { layout.selectPanel(null); return; }
             if (!Number.isSafeInteger(data.id)) return;
             if (data.method === 'launch') {
@@ -333,7 +344,7 @@ window.__ModuleLoader__.load({
             }
             try {
               let value;
-              if (data.method === 'translateSelection') value = translateSelection(wordbook,data.params,target=>{
+              if (data.method === 'translateSelection') value = translateSelection(wordbook,data.params,frame.current,notify,target=>{
                 if (active) channel.port1.postMessage({event:'manual-translation',...target});
                 else {rememberLaunch(target);layout.selectPanel(panelId);}
               });

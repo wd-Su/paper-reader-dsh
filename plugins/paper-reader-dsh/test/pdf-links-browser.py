@@ -41,8 +41,9 @@ def main(browser):
     context.route("https://**/*", lambda route: route.fulfill(body="Publisher fixture",content_type="text/plain"))
     page = context.new_page()
     page.expose_function("loadAsset", asset)
-    markup = '<meta charset="utf-8"><style>body{margin:0}#view{height:100vh}' + (ROOT/"ui/reader.css").read_text("utf8") + '</style><div id="view"></div>'
-    for script in ["page-text.cjs","asset-tags.cjs","mark-geometry.cjs","reader.js"]:
+    css = "".join((ROOT/"ui"/name).read_text("utf8") for name in ["reader.css", "selection.css"])
+    markup = '<meta charset="utf-8"><style>body{margin:0}#view{height:100vh}' + css + '</style><div id="view"></div>'
+    for script in ["page-text.cjs","asset-tags.cjs","mark-geometry.cjs","selection.js","reader.js"]:
         markup += "<script>" + (ROOT/"ui"/script).read_text("utf8") + "</script>"
     markup += "<script>window.viewer=createPaperReader(document.getElementById('view'),{loadPdfAsset:loadAsset});</script>"
     page.set_content('<iframe sandbox="allow-scripts allow-popups allow-popups-to-escape-sandbox" style="width:100%;height:590px" srcdoc="'+html.escape(markup,quote=True)+'"></iframe>')

@@ -22,7 +22,8 @@
       word: "单词",
       phrase: "短语",
       sentence: "句子",
-      paragraph: "段落"
+      paragraph: "段落",
+      more: "更多操作"
     },
     en: {
       title: "Selection translation",
@@ -44,7 +45,8 @@
       word: "Word",
       phrase: "Phrase",
       sentence: "Sentence",
-      paragraph: "Paragraph"
+      paragraph: "Paragraph",
+      more: "More actions"
     }
   };
   var cardCss = `
@@ -55,29 +57,68 @@
   color:var(--wb-text);background:var(--wb-bg);border:1px solid var(--wb-line);pointer-events:auto;
   box-shadow:0 10px 28px #1c172731;font:inherit;font-size:13px;
 }
-.pr-wordbook {position:absolute;top:64px;right:16px;width:384px;max-width:calc(100vw - 32px);
-  max-height:calc(100vh - 82px);border-radius:12px;overflow:auto;z-index:2147483000;line-height:1.55}
-.pr-wordbook header,.pr-wordbook footer {display:flex;align-items:center;gap:6px;padding:8px 12px}
-.pr-wordbook header,.pr-wordbook .wb-source {border-bottom:1px solid var(--wb-line)}
-.pr-wordbook header small,.pr-wordbook .wb-source,.pr-wordbook .wb-saved {color:var(--wb-muted)}
-.pr-wordbook .wb-source {max-height:140px;overflow:auto;padding:8px 12px;white-space:pre-wrap;overflow-wrap:anywhere}
-.pr-wordbook .wb-location {font-size:12px;margin-bottom:3px}
-.pr-wordbook [data-wordbook-phonetic] {font:12px/1.6 ui-monospace,Consolas,monospace}
-.pr-wordbook .wb-result,.pr-wordbook .wb-background {padding:9px 12px;white-space:pre-wrap;overflow-wrap:anywhere}
-.pr-wordbook .wb-background {background:var(--wb-layer);font-size:12px}
-.pr-wordbook .wb-error {color:var(--dsw-alias-state-error-primary,#a3343f)}
-.pr-wordbook footer {border-top:1px solid var(--wb-line);flex-wrap:wrap}
+.pr-wordbook {position:fixed;box-sizing:border-box;width:348px;max-width:calc(100vw - 20px);
+  max-height:calc(100vh - 20px);border-radius:12px;overflow:auto;overscroll-behavior:contain;scrollbar-width:thin;
+  box-shadow:0 3px 9px #16152d12,0 12px 36px #16152d20;z-index:2147483000;line-height:1.55}
+.pr-wordbook[data-theme=light] {--wb-bg:#fff;--wb-text:#21242b;--wb-muted:#656a75;--wb-line:#e1e3e8;--wb-layer:#f3f3f7;--wb-accent:#6551a7}
+.pr-wordbook[data-theme=warm] {--wb-bg:#fffdf8;--wb-text:#292823;--wb-muted:#6d6b5f;--wb-line:#e2dfd4;--wb-layer:#f0eee6;--wb-accent:#397062}
+.pr-wordbook[data-theme=dark] {--wb-bg:#27282d;--wb-text:#f1f0f2;--wb-muted:#b4b5be;--wb-line:#484950;--wb-layer:#393a40;--wb-accent:#735cb9}
+.pr-wordbook header,.pr-wordbook footer,.pr-wordbook .wb-tools {display:flex;align-items:center;gap:6px;padding:8px 14px}
+.pr-wordbook header {position:sticky;top:0;background:var(--wb-bg);padding-bottom:2px}
+.pr-wordbook header,.pr-wordbook .wb-saved {color:var(--wb-muted);font-size:12px}
+.pr-wordbook .wb-source {max-height:124px;overflow:auto;padding:0 15px;white-space:pre-wrap;overflow-wrap:anywhere;user-select:text}
+.pr-wordbook .wb-term {font:600 19px/1.4 Georgia,"Microsoft YaHei UI",serif}
+.pr-wordbook .wb-location {overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pr-wordbook [data-wordbook-phonetic] {font:14px/1.6 Georgia,serif;color:var(--wb-muted)}
+.pr-wordbook .wb-result,.pr-wordbook .wb-background {padding:9px 15px;white-space:pre-wrap;overflow-wrap:anywhere;user-select:text}
+.pr-wordbook .wb-result {font-size:15px;font-weight:500}
+.pr-wordbook .wb-background {color:var(--wb-muted);padding-top:0}
+.pr-wordbook .wb-error {color:var(--dsw-alias-state-error-primary,#b43343)}
+.pr-wordbook[data-theme=dark] .wb-error {color:#ffacb6}
+.pr-wordbook footer,.pr-wordbook .wb-tools {border-top:1px solid var(--wb-line);flex-wrap:wrap}
+.pr-wordbook footer {position:sticky;bottom:0;background:var(--wb-bg)}
 .pr-wordbook button,.pr-wordbook-menu button {border:1px solid var(--wb-line);color:var(--wb-text);background:transparent;
   cursor:pointer;font:inherit;border-radius:6px;padding:4px 8px;line-height:1.4}
 .pr-wordbook button:hover:enabled,.pr-wordbook-menu button:hover {background:var(--wb-layer)}
 .pr-wordbook button:disabled {opacity:.65;cursor:default}
 .pr-wordbook button.wb-primary:enabled {background:var(--wb-accent);color:#fff;border-color:transparent}
-.pr-wordbook .wb-close {margin-left:auto;border:0;font-size:18px}
-.pr-wordbook .wb-saved {margin-left:auto;font-size:11px}
+.pr-wordbook button.wb-close,.pr-wordbook button.wb-more {padding:3px 7px;border:0}
+.pr-wordbook .wb-close {margin-left:auto;font-size:18px}
+.pr-wordbook .wb-more {font-weight:600;letter-spacing:1px}
+.pr-wordbook .wb-more[aria-expanded=true] {background:var(--wb-layer)}
+.pr-wordbook .wb-saved {margin-right:auto}
 .pr-wordbook-menu {position:fixed;z-index:2147483001;border-radius:8px;padding:4px}
 .pr-wordbook-menu button {border:0}.pr-wordbook-action {cursor:pointer;border-radius:999px;padding:5px 10px}
 `;
   var clean = (value) => String(value || "").replace(/\s+/g, " ").trim();
+  function viewportRect(rect) {
+    const { left, right, top, bottom } = rect || {};
+    if (![left, right, top, bottom].every(Number.isFinite) || right <= left || bottom <= top) return null;
+    return { left, right, top, bottom };
+  }
+  function positionCard(node, frame, viewportAnchor) {
+    const gap = 8, margin = 10;
+    const origin = frame?.isConnected && frame.getBoundingClientRect();
+    const anchor = (!frame || origin) && viewportRect(viewportAnchor);
+    const x = origin?.left || 0, y = origin?.top || 0;
+    const w = node.offsetWidth, h = node.scrollHeight + 2;
+    let left = innerWidth - w - 16, top = 64, space = innerHeight - top - margin;
+    if (anchor) {
+      const above = anchor.top + y - gap - margin, below = innerHeight - anchor.bottom - y - gap - margin;
+      const down = below >= h || below >= above;
+      left = (anchor.left + anchor.right - w) / 2 + x;
+      space = down ? below : above;
+      top = down ? anchor.bottom + y + gap : anchor.top + y - gap - h;
+      if (space < h && (anchor.left + x >= w + gap + margin || innerWidth - anchor.right - x >= w + gap + margin)) {
+        left = innerWidth - anchor.right - x >= w + gap + margin ? anchor.right + x + gap : anchor.left + x - w - gap;
+        top = (anchor.top + anchor.bottom - h) / 2 + y;
+        space = innerHeight - 2 * margin;
+      }
+    }
+    node.style.maxHeight = Math.min(innerHeight - 2 * margin, Math.max(170, space)) + "px";
+    node.style.left = Math.max(margin, Math.min(innerWidth - margin - w, left)) + "px";
+    node.style.top = Math.max(margin, Math.min(innerHeight - margin - node.offsetHeight, top)) + "px";
+  }
   function selectedText() {
     const selection = document.getSelection();
     if (!selection?.rangeCount || selection.isCollapsed) return null;
@@ -88,7 +129,7 @@
     const block = element.closest("p,li,blockquote,pre,td,h1,h2,h3,h4,h5,h6") || element;
     const context = clean(block.textContent), index = context.indexOf(text.slice(0, 80));
     const start = Math.max(0, index - 250);
-    return { text, context: context.slice(start, start + 600) };
+    return { text, context: context.slice(start, start + 600), viewportAnchor: viewportRect(range.getBoundingClientRect()) };
   }
   async function copyText(text) {
     try {
@@ -135,12 +176,14 @@
     function close() {
       controller?.abort();
       controller = null;
+      state.request?.onClose?.();
       if (readerFrame?.isConnected && document.activeElement?.closest("[data-wordbook-root]")) readerFrame.focus({ preventScroll: true });
       readerFrame = null;
       update(idle);
     }
     async function show(request, force = false) {
       controller?.abort();
+      if (state.request !== request) state.request?.onClose?.();
       const pending = new AbortController();
       controller = pending;
       update({ ...idle, request });
@@ -148,7 +191,10 @@
         const { text, context = "", pageTitle = document.title, pagePath = window.location.pathname } = request;
         const { entry, file } = await translate({ text, context, pageTitle, pagePath, includePronunciation: true }, { signal: pending.signal, force });
         if (!entry?.translation) throw new Error("翻译服务未返回译文。");
-        if (controller === pending) update({ entry, file });
+        if (controller === pending) {
+          update({ entry, file });
+          request.onRecorded?.();
+        }
       } catch (error) {
         if (controller === pending && !pending.signal.aborted) update({ error: error.message || String(error) });
       } finally {
@@ -190,8 +236,25 @@
     function WordCard({ snapshot, t }) {
       const { entry, request, file, error, annotationBusy, annotationError } = snapshot;
       const [copied, setCopied] = React.useState(false), [speaking, setSpeaking] = React.useState(false);
+      const [tools, setTools] = React.useState(false);
       const card = React.useRef(null), speech = React.useRef(0);
+      React.useLayoutEffect(() => {
+        const node = card.current;
+        const position = () => positionCard(node, readerFrame, request.viewportAnchor);
+        const observer = new ResizeObserver(position);
+        observer.observe(node);
+        if (readerFrame) observer.observe(readerFrame);
+        request.reposition = position;
+        window.addEventListener("resize", position);
+        position();
+        return () => {
+          observer.disconnect();
+          window.removeEventListener("resize", position);
+          delete request.reposition;
+        };
+      }, [request, entry, error, tools, annotationError, annotationBusy]);
       React.useEffect(() => {
+        setTools(false);
         if (paperLocation.test(request.pagePath)) card.current?.focus({ preventScroll: true });
         const handleKey = (e) => {
           if (e.key === "Escape") close();
@@ -238,12 +301,14 @@
       const source = paperLocation.exec(request.pagePath)?.[1];
       const sourceTitle = source && [request.pageTitle, t === labels.zh ? "第 " + source + " 页" : "Page " + source].filter(Boolean).join(" · ");
       const meta = entry && [t[entry.kind], entry.language && entry.targetLanguage && entry.language + " → " + entry.targetLanguage].filter(Boolean).join(" · ");
+      const theme = ["light", "warm", "dark"].includes(request.theme) ? request.theme : void 0;
       const button = (label, action, attrs = {}) => h("button", { type: "button", onClick: action, ...attrs }, label);
       return h(
         "section",
         {
           className: "pr-wordbook",
           "data-wordbook-root": true,
+          "data-theme": theme,
           ref: card,
           tabIndex: -1,
           "aria-label": t.title,
@@ -252,33 +317,49 @@
         h(
           "header",
           null,
-          h("strong", null, t.title),
-          meta && h("small", null, meta),
+          h("span", { className: "wb-location", "data-wordbook-source": true, title: sourceTitle || meta }, sourceTitle || meta || t.title),
           button("×", close, { className: "wb-close", title: t.close, "aria-label": t.close })
         ),
         h(
           "div",
-          { className: "wb-source" },
-          sourceTitle && h("div", { className: "wb-location", "data-wordbook-source": true }, sourceTitle),
+          { className: "wb-source" + (request.text.length <= 48 ? " wb-term" : ""), title: meta },
           request.text,
           entry?.phonetic && h("div", { "data-wordbook-phonetic": true }, entry.phonetic)
         ),
         h("div", { className: "wb-result" + (error ? " wb-error" : ""), "aria-live": "polite" }, error || entry?.translation || t.loading),
-        entry?.background && h("div", { className: "wb-background" }, h("strong", null, t.background + " "), entry.background),
+        entry?.background && h("div", { className: "wb-background", "aria-label": t.background }, entry.background),
         annotationError && h("div", { role: "alert", className: "wb-result wb-error" }, annotationError),
-        h(
+        tools && h(
+          "div",
+          { className: "wb-tools" },
+          request.onManual && button(t.manual, () => openManual(request), { disabled: annotationBusy }),
+          entry && request.onAnnotate && button(copied ? t.copied : t.copy, copy),
+          entry && button(t.again, () => {
+            setTools(false);
+            void show(request, true);
+          }, { disabled: annotationBusy })
+        ),
+        (request.onManual || entry || error) && h(
           "footer",
           null,
+          file && h("span", { className: "wb-saved", title: file }, "✓ " + t.saved),
+          entry && window.speechSynthesis && window.SpeechSynthesisUtterance && button(speaking ? t.stop : t.speak, speak),
+          entry && !request.onAnnotate && button(copied ? t.copied : t.copy, copy),
+          error && button(t.retry, () => {
+            setTools(false);
+            void show(request);
+          }, { disabled: annotationBusy }),
           entry && request.onAnnotate && button(
             request.annotationSaved ? t.annotated : annotationBusy ? t.saving : t.annotate,
             () => saveAnnotation(request, entry),
             { className: "wb-primary", disabled: Boolean(annotationBusy || request.annotationSaved) }
           ),
-          request.onManual && button(t.manual, () => openManual(request), { disabled: annotationBusy }),
-          entry && button(copied ? t.copied : t.copy, copy),
-          entry && window.speechSynthesis && window.SpeechSynthesisUtterance && button(speaking ? t.stop : t.speak, speak),
-          (error || entry) && button(error ? t.retry : t.again, () => show(request, !error), { disabled: annotationBusy }),
-          file && h("span", { className: "wb-saved", title: file }, t.saved)
+          (request.onManual || entry) && button("···", () => setTools(!tools), {
+            className: "wb-more",
+            title: t.more,
+            "aria-label": t.more,
+            "aria-expanded": tools
+          })
         )
       );
     }
@@ -384,9 +465,19 @@
         return () => document.removeEventListener("contextmenu", documentMenu, true);
       }, "paper-reader: selection translation");
     }
-    return { apply, openPaper(request) {
-      readerFrame = document.activeElement?.tagName === "IFRAME" ? document.activeElement : null;
+    return { apply, openPaper(request, frame) {
+      readerFrame = frame;
       void show({ ...request });
+    }, dismissPaper(frame, id) {
+      if (frame === readerFrame && id && state.request?.cardId === id && !state.annotationBusy) close();
+    }, movePaper(frame, id, anchor, theme) {
+      if (frame !== readerFrame || !id || state.request?.cardId !== id) return;
+      state.request.viewportAnchor = anchor;
+      state.request.reposition?.();
+      if (theme !== state.request.theme) {
+        state.request.theme = theme;
+        update({});
+      }
     } };
   }
 
@@ -432,6 +523,8 @@
         "readPdfExport",
         "finishPdfExport",
         "wordbookSettings",
+        "paperWords",
+        "setShelfInfo",
         ...modelMethods
       ]);
       function activeRoute(ctx) {
@@ -599,7 +692,7 @@
         if (!response.ok) throw new Error(result.error || "DSH 服务未响应（HTTP " + response.status + "）。");
         return result.value;
       }
-      function translateSelection(wordbook, params, onManual) {
+      function translateSelection(wordbook, params, frame, notify, onManual) {
         const { id, title, page, text, context, annotation } = params || {};
         if (typeof id !== "string" || !/^[a-f0-9]{64}$/.test(id) || !Number.isSafeInteger(page) || page < 1 || typeof text !== "string" || !text.trim()) {
           throw new Error("请在论文正文中选中要翻译的文字。");
@@ -613,6 +706,11 @@
         wordbook.openPaper({
           ...detail,
           annotationSaved: params.annotationSaved,
+          cardId: params.cardId,
+          viewportAnchor: params.viewportAnchor,
+          theme: params.theme,
+          onClose: () => notify({ event: "translation-closed", cardId: params.cardId }),
+          onRecorded: () => notify({ event: "wordbook-changed", docId: id }),
           onManual: () => onManual({ docId: id, page, annotation }),
           async onAnnotate(entry) {
             const note = [entry.phonetic, entry.translation].filter(Boolean).join("\n");
@@ -625,7 +723,7 @@
             } });
             window.dispatchEvent(new CustomEvent("paper-reader:translation-saved", { detail: { docId: id, asset } }));
           }
-        });
+        }, frame);
         return { accepted: true };
       }
       async function askAgent(ctx, params, isActive) {
@@ -747,8 +845,19 @@
             if (!frame.current || event.source !== frame.current.contentWindow || event.data?.type !== "paper-reader:ready" || event.data.handshake !== nonce || channel) return;
             channel = new MessageChannel();
             let launch = takeLaunch();
+            const notify = (message) => {
+              if (active) channel.port1.postMessage(message);
+            };
             channel.port1.onmessage = async ({ data }) => {
               if (!active || !data) return;
+              if (data.method === "moveTranslationCard") {
+                wordbook.movePaper(frame.current, data.cardId, data.viewportAnchor, data.theme);
+                return;
+              }
+              if (data.method === "dismissTranslationCard") {
+                wordbook.dismissPaper(frame.current, data.cardId);
+                return;
+              }
               if (data.method === "back") {
                 layout.selectPanel(null);
                 return;
@@ -761,7 +870,7 @@
               }
               try {
                 let value;
-                if (data.method === "translateSelection") value = translateSelection(wordbook, data.params, (target) => {
+                if (data.method === "translateSelection") value = translateSelection(wordbook, data.params, frame.current, notify, (target) => {
                   if (active) channel.port1.postMessage({ event: "manual-translation", ...target });
                   else {
                     rememberLaunch(target);

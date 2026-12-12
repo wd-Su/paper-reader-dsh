@@ -17,6 +17,7 @@ def exercise(page):
     expect(original).to_contain_text("neural")
     original.evaluate("""el=>{const r=document.createRange();r.selectNodeContents(el);
         getSelection().removeAllRanges();getSelection().addRange(r)}""")
+    frame.locator('[data-r="selectionMore"]').click()
     frame.locator('[data-r="evidence"]').click()
     text, tags = frame.locator("#edit-note"), frame.locator("#edit-tags")
     save = frame.locator("#sheet-modal").get_by_role("button", name="保存", exact=True)

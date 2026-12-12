@@ -42,7 +42,7 @@
 .pr-viewer button:disabled { opacity: .36; cursor: default; }
 .pr-viewer button:hover:not(:disabled),
 .pr-viewer button[aria-expanded="true"],
-.pr-viewer button[aria-pressed="true"] { background: #e1def0; color: #503d7c; }
+.pr-viewer button[aria-pressed="true"] { background:var(--tint,#e1def0); color:var(--purple,#503d7c); }
 .pr-viewer :is(button,input,.pr-stage):focus-visible { outline: 2px solid var(--pr-violet); outline-offset: -2px; }
 .pr-toolbar {
   z-index: 3;
