@@ -201,6 +201,18 @@ function normalizedProgress(old,value) {
     else if (Number.isFinite(value.zoom) && value.zoom >= 0.1 && value.zoom <= 1000) next.zoom = value.zoom;
     else fail('缩放比例无效。');
   }
+  if (value.position != null) {
+    const {x,y,inset,char,lineOffset}=value.position;
+    const valid=n=>Number.isFinite(n) && n>=0 && n<=1;
+    if (!valid(x) || !valid(y) || (inset!=null && !valid(inset))) fail('阅读位置无效。');
+    next.position={x,y};
+    if (inset!=null) next.position.inset=inset;
+    if (char!=null) {
+      next.position.char=integer(char,0,200000000,'阅读字符位置');
+      if (!Number.isFinite(lineOffset) || Math.abs(lineOffset)>100) fail('阅读行位置无效。');
+      next.position.lineOffset=lineOffset;
+    }
+  } else if (next.page!==old.page || Object.hasOwn(value,'position')) delete next.position;
   if (next.pageCount && next.page > next.pageCount) fail('页码超过文档范围。');
   return next;
 }
@@ -656,12 +668,71 @@ function removeUnreferencedCaptures(db,id) {
     AND NOT EXISTS (SELECT 1 FROM turns t,json_each(t.data,'$.captures') c WHERE t.doc=im.doc AND json_extract(c.value,'$.ref')=im.ref)
     AND NOT EXISTS (SELECT 1 FROM assets a,json_each(a.data,'$.captures') c WHERE a.doc=im.doc AND json_extract(c.value,'$.ref')=im.ref)`).run(id);
 }
-function writeAsset(db,{id,asset,requireExisting=false,createOnly=false,defaultPrefs}) {
+// The UI retains only inverse changes for this reading session. A fingerprint
+// covers the document, key, and every saved field except the edit clock, which
+// advances on each replay. Check it inside the same transaction as the write.
+function assetRevision(id,assetId,value) {
+  return createHash('sha256').update(JSON.stringify([id,assetId,value && {...value,updatedAt:undefined}])).digest('hex');
+}
+function assetChange(id,before,after,images=[]) {
+  const asset=after || before;
+  return {asset:after,change:{
+    assetId:asset.id,page:asset.page,expected:assetRevision(id,asset.id,after),restore:before,images
+  }};
+}
+function checkAssetTime(before,ifUpdatedAt) {
+  if (ifUpdatedAt!==undefined && before?.updatedAt!==ifUpdatedAt)
+    fail('这条记录已在别处更改，请重新打开论文后再试。');
+}
+function captureCopies(db,id,item,next) {
+  if (!item?.captures?.some(c=>!next?.captures?.some(n=>n.ref===c.ref))) return [];
+  // A saved answer may be the last owner of a screenshot after the original
+  // chat is removed. Copy the bytes before cascading image cleanup.
+  return item.captures.map(c=>readImage(db,{id,ref:c.ref,length:c.size}).base64);
+}
+function restoreAssetState(db,{id,assetId,expected,restore,images=[]}) {
+  docRow(db,id);
+  const row=db.prepare('SELECT data FROM assets WHERE doc=? AND id=?').get(id,key(assetId));
+  const before=row ? JSON.parse(row.data) : null;
+  if (assetRevision(id,assetId,before)!==expected)
+    fail('这条记录已在别处更改，已保留最新版本。');
+  if (restore===null && before) return removeAsset(db,{id,assetId,history:true});
+  if (!restore || restore.id!==assetId || !Array.isArray(images)) fail('无效的批注撤销记录。');
+  const item=normalizeAsset(groupIds(db),restore,undefined,true);
+  item.updatedAt=now();
+  if (images.length && images.length!==item.captures?.length) fail('撤销记录中的截图数量不匹配。');
+  const copies=captureCopies(db,id,before,item);
+  for (const [i,data] of images.entries()) {
+    const c=item.captures[i], {bytes}=captureFromBase64({...c,data});
+    writeImage(db,id,c.ref,bytes,c);
+  }
+  checkCaptureRefs(db,id,item.captures);
+  db.prepare(assetWrite).run(id,item.id,JSON.stringify(item));
+  if(before?.captures?.length) removeUnreferencedCaptures(db,id);
+  touch(db,id);
+  return assetChange(id,before,item,copies);
+}
+function removeAsset(db,{id,assetId,history=false,ifUpdatedAt}) {
+  docRow(db,id);
+  const row=db.prepare('SELECT data FROM assets WHERE doc=? AND id=?').get(id,key(assetId));
+  const before=row ? JSON.parse(row.data) : null;
+  checkAssetTime(before,ifUpdatedAt);
+  if (history && !before) fail('这条记录已经被删除。');
+  const images=history ? captureCopies(db,id,before) : [];
+  db.prepare('DELETE FROM assets WHERE doc=? AND id=?').run(id,assetId);
+  removeUnreferencedCaptures(db,id);
+  touch(db,id);
+  return history ? assetChange(id,before,null,images) : {ok:true};
+}
+function writeAsset(db,{id,asset,requireExisting=false,createOnly=false,defaultPrefs,history=false,ifUpdatedAt}) {
   docRow(db,id);
   const row = asset?.id && db.prepare('SELECT data FROM assets WHERE doc=? AND id=?').get(id,key(asset.id));
   if (requireExisting && !row) fail('这条记录已经被删除。');
-  if (createOnly && row) return JSON.parse(row.data);
-  const item = normalizeAsset(groupIds(db),asset,row && JSON.parse(row.data));
+  const before=row ? JSON.parse(row.data) : null;
+  if (createOnly && row) return history ? {asset:before,change:null} : before;
+  checkAssetTime(before,ifUpdatedAt);
+  const item = normalizeAsset(groupIds(db),asset,before);
+  const copies=history ? captureCopies(db,id,before,item) : [];
   checkCaptureRefs(db,id,item.captures);
   db.prepare(assetWrite).run(id,item.id,JSON.stringify(item));
   if (defaultPrefs!==undefined) {
@@ -669,9 +740,9 @@ function writeAsset(db,{id,asset,requireExisting=false,createOnly=false,defaultP
         Object.keys(defaultPrefs).some(key=>key!=='annotationDefaults' && key!=='defaultMarkStyle')) fail('批注默认设置无效。');
     savePrefs(db,{prefs:defaultPrefs});
   }
-  if(row && JSON.parse(row.data).captures?.length) removeUnreferencedCaptures(db,id);
+  if(before?.captures?.length) removeUnreferencedCaptures(db,id);
   touch(db,id);
-  return item;
+  return history ? assetChange(id,before,item,copies) : item;
 }
 function appendTurn(db,{id,threadId,turn}) {
   docRow(db,id);
@@ -796,13 +867,7 @@ const writers = {
     if (input.pageCount!=null) db.prepare('DELETE FROM pages WHERE doc=? AND page>?').run(id,next.pageCount);
     return next;
   },
-  saveAsset:writeAsset,removeAsset(db,{id,assetId}) {
-    docRow(db,id);
-    db.prepare('DELETE FROM assets WHERE doc=? AND id=?').run(id,key(assetId));
-    removeUnreferencedCaptures(db,id);
-    touch(db,id);
-    return {ok:true};
-  },
+  saveAsset:writeAsset,removeAsset,restoreAssetState,
   newThread(db,params) {
     docRow(db,params.id);
     const t = normalizeThread({title:params.title,id:params.threadId});
@@ -879,7 +944,7 @@ async function callInLibrary(dir,method,params) {
     if (Object.hasOwn(readers,method)) return transaction(db,() => readers[method](db,params),'DEFERRED');
     return transaction(db,() => {
       const result=writers[method](db,params);
-      if (['saveAsset','restore','finishImport'].includes(method) && searchIndexExists(db)) refreshSearchIndex(db);
+      if (['saveAsset','restoreAssetState','restore','finishImport'].includes(method) && searchIndexExists(db)) refreshSearchIndex(db);
       return result;
     });
   });

@@ -80,6 +80,10 @@ body:has(#workspace:not([hidden])) .topbar { display:none }
 #available-tools>.pr-tgroup::after {display:none}
 #reader-themes button {font-size:12px;flex:1}
 #reader-themes button svg {width:15px}
+#page-modes {display:flex;align-items:center;gap:4px;border-bottom:1px solid var(--edge);padding-bottom:6px;margin-bottom:4px}
+#page-modes button {flex:1}
+#paper-options :is(#history-undo,#history-redo) span {margin-left:auto;color:var(--muted);font-size:12px}
+#paper-options #manage-doc {border-top:1px solid var(--edge);margin-top:4px}
 .reading-layout {
   min-height:0;flex:1;display:grid;position:relative;
   grid-template-columns:minmax(0,1fr) 0 var(--sidebar-width,300px);
@@ -114,6 +118,7 @@ body:has(#workspace:not([hidden])) .topbar { display:none }
 .pr-fg-viewport,.pr-fg-card .pr-fg-thumb {background:var(--bg)}
 .pr-viewer .pr-fig-dialog :is([data-f=locate],[data-f=cropApply]) {color:var(--on-accent)}
 .toast { font-size:13px;line-height:1.5;box-shadow:0 5px 14px var(--shade);pointer-events:none }
+.toast button {pointer-events:auto;margin-left:12px;background:none;border:0;color:inherit;text-decoration:underline;font:inherit;padding:2px 4px}
 @media(min-width:1040px){
   .reading-controls #toggle-tools span {display:inline}
   .paper-head{gap:10px}

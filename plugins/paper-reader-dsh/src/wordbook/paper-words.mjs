@@ -1,3 +1,4 @@
+import { createHmac, randomBytes } from 'node:crypto';
 import { lstat, open, readdir } from 'node:fs/promises';
 import path from 'node:path';
 import { isPaperPage } from './entry.mjs';
@@ -5,6 +6,8 @@ import { isPaperPage } from './entry.mjs';
 const chunkSize = 64 * 1024;
 const maxEntrySize = 256 * 1024;
 const pageSize = 20;
+const sourceKey = randomBytes(32);
+const plain=(v,n)=>typeof v==='string'?v.trim().slice(0,n):'';
 
 // The UI supplies a document hash and a position, never a filesystem path. Each
 // request is bounded even when decades of unrelated chat translations coexist.
@@ -66,32 +69,42 @@ async function* lines(file, end, budget, signal) {
   } finally { await handle.close(); }
 }
 
-function paperWord(line, prefix, query) {
-  if (!line.includes(prefix)) return;
+function parseWord(line, day, {prefix,scope,needle}) {
+  if (prefix && !line.includes(prefix)) return;
   let record;
   try { record=JSON.parse(line.trim()); } catch { return; }
-  const uri=record?.context?.pagePath;
-  if (record?.schema!=='dsh.wordbook.entry' || record.schemaVersion!==1 ||
-      typeof uri!=='string' || !uri.startsWith(prefix) || !isPaperPage(uri) ||
-      (record.origin?.surface && record.origin.surface!=='paper-reader')) return;
-  const page=Number(uri.slice(prefix.length));
-  if (!Number.isSafeInteger(page)) return;
-  const plain=(v,n)=>typeof v==='string'?v.trim().slice(0,n):'';
+  if (record?.schema!=='dsh.wordbook.entry' || record.schemaVersion!==1) return;
+  const uri=record.context?.pagePath, origin=record.origin?.surface;
+  const paper=typeof uri==='string' && isPaperPage(uri);
+  const source=paper?'paper':'chat';
+  if ((scope!=='all' && source!==scope) || (prefix && !uri?.startsWith(prefix))) return;
+  let page, docId, title='';
+  if (paper) {
+    if (origin && origin!=='paper-reader') return;
+    [docId,page]=uri.slice('paper-reader://document/'.length).split('#page=');
+    page=Number(page);
+    if (!Number.isSafeInteger(page)) return;
+    title=plain(record.context.pageTitle,200);
+  } else if ((origin && origin!=='web-ui') || (!origin && !uri) ||
+      (uri!=null && (typeof uri!=='string' || uri.startsWith('paper-reader:')))) return;
   const text=plain(record.text,4000), translation=plain(record.translation,10000);
-  const snippet=plain(record.context.snippet,1200), phonetic=plain(record.phonetic,300);
-  if (!text || !translation || (query && ![text,translation,snippet,phonetic].some(v=>v.toLowerCase().includes(query)))) return;
-  return {page,text,translation,snippet,phonetic};
+  const snippet=plain(record.context?.snippet,1200), phonetic=plain(record.phonetic,300);
+  if (!text || !translation || (needle && ![text,translation,snippet,phonetic,title].some(v=>v.toLowerCase().includes(needle)))) return;
+  // Never pass raw URLs, chat titles, provider details or the surrounding
+  // JSON object to the iframe. A document-scoped read keeps its narrow shape.
+  const values={text,translation,snippet,phonetic};
+  if (prefix) return {page,...values};
+  return {day,source,...(paper?{docId,page,title}:{}),...values};
 }
 
-export async function paperWords(storageDir, params, signal) {
-  const {id,query='',cursor}=params ?? {};
-  if (typeof id!=='string' || !/^[0-9a-f]{64}$/.test(id) ||
-      typeof query!=='string' || query.length>120 ||
+async function scan(storageDir, {query='',cursor}={}, scope, prefix, signal) {
+  if (typeof query!=='string' || query.length>120 ||
       (cursor!=null && (typeof cursor.day!=='string' || !/^\d{4}-\d{2}-\d{2}$/.test(cursor.day) ||
+        (cursor.skipHead!=null && typeof cursor.skipHead!=='boolean') ||
         (cursor.end!=null && (!Number.isSafeInteger(cursor.end) || cursor.end<1)))))
-    throw new Error('本篇词库查询参数无效。');
+    throw new Error('词库查询参数无效。');
   const root=path.join(storageDir,'entries');
-  const prefix='paper-reader://document/'+id+'#page=', needle=query.trim().toLowerCase();
+  const filter={prefix,scope,needle:query.trim().toLowerCase()};
   const budget={bytes:4*1024*1024,files:64};
   const items=[];
   for await (const day of dates(root,cursor?.day,signal)) {
@@ -100,11 +113,28 @@ export async function paperWords(storageDir, params, signal) {
     const resume=day===cursor?.day;
     let skip=resume && cursor.skipHead;
     for await (const {offset,text,skipHead} of lines(file,resume?cursor.end:undefined,budget,signal)) {
-      const word=skip?undefined:paperWord(text,prefix,needle);
+      const word=skip?undefined:parseWord(text,day,filter);
       skip=false;
       if (word) items.push(word);
       if (offset && (items.length===pageSize || budget.bytes<=0)) return {items,next:{day,end:offset,skipHead}};
     }
   }
   return {items,next:null};
+}
+
+export async function paperWords(storageDir, params, signal) {
+  const id=params?.id;
+  if (typeof id!=='string' || !/^[0-9a-f]{64}$/.test(id)) throw new Error('本篇词库查询参数无效。');
+  return scan(storageDir,params,'paper','paper-reader://document/'+id+'#page=',signal);
+}
+
+export async function wordbookEntries(storageDir, params, signal) {
+  const {scope='paper',revision}=params ?? {};
+  if (!params || typeof params!=='object' || Array.isArray(params) || !['paper','chat','all'].includes(scope))
+    throw new Error('词库查询参数无效。');
+  // Do not silently mix two local wordbooks during pagination or export if
+  // the user changes storageDir while the panel is open.
+  const current=createHmac('sha256',sourceKey).update(storageDir).digest('hex');
+  if (revision!=null && revision!==current) throw new Error('词库位置已变更，请刷新后重试。');
+  return {...await scan(storageDir,params,scope,null,signal),revision:current};
 }

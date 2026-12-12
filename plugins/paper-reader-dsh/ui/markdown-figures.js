@@ -299,7 +299,8 @@
       setPages(p){pages=p;byPage.clear();},
       list:page=>parse(page).figures,
       mount(layer,_text,page) {
-        const result=parse(page,true);visible.clear();layer.innerHTML=result.html;
+        const result=parse(page,true);layer.innerHTML=result.html;
+        for (const [key,slot] of visible) if (!slot.isConnected) visible.delete(key);
         for(const slot of layer.querySelectorAll('.pr-md-figure')) {
           const f=result.figures.find(item=>item.id===slot.dataset.mdId);
           visible.set(f.id,slot);display(f,slot);

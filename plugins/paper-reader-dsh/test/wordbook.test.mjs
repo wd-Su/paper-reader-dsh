@@ -132,3 +132,32 @@ test('wordbook settings apply on the next request, preserve custom data and surf
   assert.equal(prompts.length,calls);
   assert.equal(await readFile(configFile,'utf8'),'{ invalid');
 });
+
+test('global wordbook defaults to paper records, strips private metadata and keeps one storage location per export',async t=>{
+  const {rpc,prompts}=await harness(t);
+  const docId='a'.repeat(64), uri='paper-reader://document/'+docId+'#page=4';
+  const {file}=await rpc('translate',{text:'charge',pageTitle:'A paper',context:'a conductor',pagePath:uri});
+  await rpc('translate',{text:'charge',pageTitle:'private chat title',context:'invoice',pagePath:'/chat/private-id'});
+  const original=await readFile(file,'utf8');
+  const count=prompts.length;
+  const papers=await rpc('wordbookEntries',{});
+  assert.equal(papers.items.length,1);
+  assert.equal(papers.items[0].docId,docId);
+  assert.equal(papers.items[0].title,'A paper');
+  assert.equal(papers.items[0].page,4);
+  const chat=await rpc('wordbookEntries',{scope:'chat',query:'invoice'});
+  assert.deepEqual(Object.keys(chat.items[0]).sort(),['day','phonetic','snippet','source','text','translation']);
+  assert.equal(chat.items[0].source,'chat');
+  assert.equal(chat.items[0].translation,'服务费');
+  const all=await rpc('wordbookEntries',{scope:'all'});
+  assert.deepEqual(all.items.map(w=>w.source),['chat','paper']);
+  assert.doesNotMatch(JSON.stringify(all),/private|provider|paper-reader:|pagePath|storageDir/);
+  assert.deepEqual((await rpc('wordbookEntries',{scope:'all',query:'PAPER'})).items,papers.items);
+  await assert.rejects(rpc('wordbookEntries',{scope:'unknown'}),/参数无效/);
+  const {configFile}=await rpc('wordbookSettings');
+  await writeFile(configFile,JSON.stringify({storageDir:'another-library'}));
+  await assert.rejects(rpc('wordbookEntries',{revision:all.revision}),/词库位置已变更/);
+  assert.deepEqual((await rpc('wordbookEntries',{})).items,[]);
+  assert.equal(await readFile(file,'utf8'),original);
+  assert.equal(prompts.length,count);
+});

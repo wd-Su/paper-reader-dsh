@@ -264,7 +264,8 @@
       ui.markChoice.title='添加批注 · '+label;
     }
     setDefaultMarkStyle(callbacks.defaultMarkStyle);
-    let doc = null, pdf = null, lib = null, loading = null, renderTask = null, textTask = null;
+    let doc = null, pdf = null, lib = null, loading = null;
+    let surface=null,flow=null,continuous=false,dragging=false;
     let page=1, count=0, zoom=1, pages=[], outlineReady=null, currentText='', layer=null, overlay=null;
     const marksByPage=new Map(), emptyMarks=[];
     function indexMarks(value) {
@@ -282,21 +283,40 @@
     const linkHistory=[], legacyStickyLinks=new Map();
     let linkNavigation=0, arrivalTimer;
     const signal = new AbortController();
+    const navigation=window.paperNavigation?.create({
+      ui,signal:signal.signal,run,closePanels,goTo,
+      page:()=>page,count:()=>count,marks:n=>marksByPage.get(n)||emptyMarks,
+      group:key=>groupById?.get(key),preview:n=>callbacks.pagePreview?.(n),
+      chapterPage:async item=>{
+        if(item.page)return item.page;
+        const dest=typeof item.dest==='string'?await pdf.getDestination(item.dest):item.dest;
+        if(!Array.isArray(dest)||!dest.length)return null;
+        return 1+(Number.isInteger(dest[0])?dest[0]:await pdf.getPageIndex(dest[0]));
+      }
+    });
     callbacks.mountToolbar?.(container.querySelector('.pr-toolbar'),ui,signal.signal);
     const listen = (node,event,fn) => node.addEventListener(event,fn,{signal:signal.signal});
+    const listenSheet=(event,fn)=>listen(ui.stage,event,e=>{if (ui.sheet.contains(e.target)) fn(e);});
     const status = value => {ui.status.textContent=value || '';ui.status.hidden=!value;};
     function run(fn) {
       return (...args) => Promise.resolve().then(()=>fn(...args)).catch(error=>{
         if (!disposed && !['RenderingCancelledException','AbortError'].includes(error.name)) status('阅读操作未完成：'+error.message);
       });
     }
+    function release(view) {
+      if (!view || view.disposed) return;
+      view.disposed=true;
+      view.renderTask?.cancel();view.textTask?.cancel();
+      if (view.canvas) view.canvas.width=view.canvas.height=1;
+      view.pdfPage?.cleanup();
+    }
     function cancelRender() {
-      clearTimeout(wheelTimer);
+      clearTimeout(wheelTimer);wheelTimer=0;
       closeContextMenu();
       positionNotes?.cancel();
       capture?.cancel();
       renderVersion++;pageReady=false;
-      renderTask?.cancel();textTask?.cancel();renderTask=textTask=null;
+      flow?.destroy();flow=null;release(surface);surface=null;
     }
     function clearSelection() {
       selection=null;floating.update(null);
@@ -306,6 +326,7 @@
     function refreshControls() {
       ui.page.value=String(page);ui.page.size=String(count).length;ui.total.textContent=String(count);
       ui.outline.disabled=!count;
+      navigation?.changedPage();
       ui.figures.hidden=doc?.kind==='text';ui.figures.disabled=!pageReady || !figureViewer;
       ui.capture.hidden=!capture;ui.capture.disabled=!pageReady;
       if (!callbacks.mountToolbar) ui.sticky.parentElement.hidden=!positionNotes && !inkNotes;
@@ -321,9 +342,59 @@
       ui.bookmark.setAttribute('aria-pressed',String(bookmarked));
       ui.bookmark.title=bookmarked?'本页已添加书签':'添加本页书签';
     }
-    function progress() {
-      if (doc && !disposed) callbacks.onProgress?.({page,pageCount:count,zoom});
+    function readingOrigin() {
+      const box=ui.stage.getBoundingClientRect(),style=getComputedStyle(ui.stage);
+      return {x:box.left+parseFloat(style.paddingLeft),y:box.top+parseFloat(style.paddingTop)};
     }
+    function readingPosition() {
+      const sheet=ui.sheet.getBoundingClientRect(),origin=readingOrigin();
+      if (!sheet.width || !sheet.height || !ui.stage.clientHeight) return null;
+      const position={x:clamp((origin.x-sheet.left)/sheet.width,0,1),y:clamp((origin.y-sheet.top)/sheet.height,0,1)};
+      if (sheet.top>origin.y+1) position.inset=clamp((sheet.top-origin.y)/ui.stage.clientHeight,0,1);
+      // Text documents reflow. Prefer the character near the top of the
+      // viewport, retaining normalized coordinates as a fallback.
+      if (doc.kind!=='pdf' && position.y>0 && layer) {
+        const content=layer.getBoundingClientRect();
+        const at=document.caretRangeFromPoint?.(content.left+4,origin.y+8);
+        if (at?.startContainer.nodeType===Node.TEXT_NODE && layer.contains(at.startContainer)) {
+          const prefix=document.createRange();prefix.selectNodeContents(layer);
+          prefix.setEnd(at.startContainer,at.startOffset);
+          const char=prefix.toString().length;
+          const rect=offsetsToRange(layer,char,char+1)?.getBoundingClientRect();
+          if (rect?.height && Math.abs(rect.top-origin.y)<100) {
+            position.char=char;position.lineOffset=rect.top-origin.y;
+          }
+        }
+      }
+      return position;
+    }
+    function restorePosition(position) {
+      if (!position) return;
+      const origin=readingOrigin(),sheet=ui.sheet.getBoundingClientRect();
+      const text=Number.isInteger(position.char) && doc.kind!=='pdf'
+        ? offsetsToRange(layer,position.char,position.char+1)?.getBoundingClientRect() : null;
+      const y=text?.height ? text.top-(position.lineOffset || 0)
+        : sheet.top+(position.y || 0)*sheet.height-(position.inset || 0)*ui.stage.clientHeight;
+      ui.stage.scrollBy(sheet.left+(position.x || 0)*sheet.width-origin.x,y-origin.y);
+    }
+    function progress() {
+      if (doc && !disposed && pageReady) callbacks.onProgress?.({page,pageCount:count,zoom,position:readingPosition()});
+    }
+    listen(ui.stage,'scroll',()=>{
+      if (!pageReady || wheelTimer || dragging) return;
+      flow?.scroll();progress();
+    });
+    function hitPage(event) {
+      if (flow && !dragging) flow.interaction(event.target);
+    }
+    for (const name of ['pointerdown','contextmenu','focusin'])
+      ui.stage.addEventListener(name,hitPage,{capture:true,signal:signal.signal});
+    ui.stage.addEventListener('pointerdown',e=>{dragging=e.button===0;},{capture:true,signal:signal.signal});
+    for (const name of ['pointerup','pointercancel','blur'])
+      window.addEventListener(name,()=>{dragging=false;},{capture:name!=='blur',signal:signal.signal});
+    listen(ui.stage,'pointermove',e=>{
+      if (ui.sheet.querySelector('.pr-placement-target,.pr-capture-layer')) hitPage(e);
+    });
     function selectedRange() {
       const s=window.getSelection();
       if (!pageReady || !layer || !s?.rangeCount || s.isCollapsed) return null;
@@ -341,6 +412,8 @@
     }
     function selectionChanged() {
       if (ui.actions.contains(document.activeElement) || ui.contextMenu.contains(document.activeElement)) return;
+      const selected=window.getSelection();
+      if (flow && !selected?.isCollapsed) flow.interaction(selected?.anchorNode);
       const range=selectedRange();
       selection=range && selectionFromRange(range);
       floating.update(selection);
@@ -405,7 +478,18 @@
       })());
       cacheText(cache,number,text);return text;
     }
-    function paintedRange(mark,pageBox) {
+    async function pagePreview(number) {
+      if (!doc || !Number.isInteger(number) || number<1 || number>count) return null;
+      if (doc.kind!=='pdf') return pages[number-1];
+      const source=pdf,ticket=version;
+      const p=await guardRead(source.getPage(number));
+      if (ticket!==version) return null;
+      const base=p.getViewport({scale:1}),viewport=p.getViewport({scale:Math.min(160/base.width,240/base.height)});
+      const canvas=el('canvas');canvas.width=Math.ceil(viewport.width);canvas.height=Math.ceil(viewport.height);
+      await guardRead(p.render({canvas,viewport,background:'#fff'}).promise);
+      return ticket===version?canvas:null;
+    }
+    function paintedRange(mark,pageBox,layer) {
       const a=mark.anchor || mark;
       if (doc.kind==='pdf' && a.rects?.length) return window.paperMarkGeometry.mergeMarkRects(a.rects,pageBox.height/pageBox.width);
       let range=offsetsToRange(layer,a.start,a.end);
@@ -417,7 +501,7 @@
       if (range) return selectionRects(range,pageBox);
       return window.paperMarkGeometry.mergeMarkRects(a.rects,pageBox.height/pageBox.width);
     }
-    function drawBoxes(rects,cls,id,title,color) {
+    function drawBoxes(rects,cls,id,title,color,target=overlay) {
       for (const r of rects || []) {
         if (!(r.width>0 && r.height>0)) continue;
         const box=el('span',cls);
@@ -427,28 +511,33 @@
           box.style.setProperty('--mark-color',color);
           box.style.setProperty('--pr-custom-fill',color+'38');
         }
-        overlay.append(box);
+        target.append(box);
       }
     }
     function paint() {
-      if (!overlay || !layer || !pageReady) return;
+      if (flow) for (const item of flow.all()) paintSheet(item);
+      else paintSheet(surface);
+    }
+    function paintSheet(item) {
+      if (!item?.ready || item.disposed) return;
+      const {sheet,layer,overlay,number}=item;
       overlay.replaceChildren();
-      const currentMarks=marksByPage.get(page) || emptyMarks;
-      const pageBox=ui.sheet.getBoundingClientRect();
-      positionNotes?.render(currentMarks);
-      inkNotes?.render(currentMarks);
+      const currentMarks=marksByPage.get(number) || emptyMarks;
+      const pageBox=sheet.getBoundingClientRect();
+      positionNotes?.render(currentMarks,sheet);
+      inkNotes?.render(currentMarks,sheet);
       for (const m of currentMarks) if (!m.type || m.type==='annotation') {
         const group=groupById.get(m.group) || groupById.get('evidence');
         const style=Object.hasOwn(markStyles,m.style)?m.style:'legacy';
-        drawBoxes(paintedRange(m,pageBox),'pr-ink pr-'+style+' pr-'+group.id,
-          m.id,[group.label,markStyles[style],m.text,...(m.tags || []).map(t=>'#'+t)].filter(Boolean).join(' · '),m.color || group.color);
+        drawBoxes(paintedRange(m,pageBox,layer),'pr-ink pr-'+style+' pr-'+group.id,
+          m.id,[group.label,markStyles[style],m.text,...(m.tags || []).map(t=>'#'+t)].filter(Boolean).join(' · '),m.color || group.color,overlay);
       }
-      if (needle && hits[hitIndex]?.page===page) {
-        const match=resolvedSearchRange(hits[hitIndex]);
-        if (match) drawBoxes(selectionRects(match,ui.sheet.getBoundingClientRect()),'pr-hit');
+      if (needle && hits[hitIndex]?.page===number) {
+        const match=resolvedSearchRange(hits[hitIndex],layer);
+        if (match) drawBoxes(selectionRects(match,pageBox),'pr-hit',null,null,null,overlay);
       }
     }
-    function resolvedSearchRange(hit) {
+    function resolvedSearchRange(hit,layer) {
       const normalized=normalizedText(layer.textContent), found=matchOffsets(normalized.clean,needle);
       // Text extraction can synthesize spaces across PDF spans. Match on the
       // same whitespace-neutral form in the visible layer as in the index.
@@ -558,7 +647,7 @@
         return caret && layer?.contains(caret.startContainer) ? caret : null;
       } finally { links.hidden=false; }
     }
-    listen(ui.sheet,'pointerdown',event=>{
+    listenSheet('pointerdown',event=>{
       pointerStart={x:event.clientX,y:event.clientY};
       // Chromium may change a selection as part of a right click. Keep only a selection
       // that already covered the pointer before the browser ran its default behavior.
@@ -570,7 +659,7 @@
       if(event.pointerType==='mouse' && event.button===0 && event.target.closest('.pr-pdf-link'))
         pointerStart.caret=textCaretUnderLink(event.clientX,event.clientY);
     });
-    listen(ui.sheet,'pointermove',event=>{
+    listenSheet('pointermove',event=>{
       // A click follows the PDF link. A drag beginning on linked words still selects the paper text.
       if(pointerStart?.caret && (event.buttons & 1) && Math.hypot(event.clientX-pointerStart.x,event.clientY-pointerStart.y)>5) {
         const end=textCaretUnderLink(event.clientX,event.clientY), start=pointerStart.caret;
@@ -581,10 +670,10 @@
       }
       if(doc?.kind==='pdf' && !event.buttons) ui.sheet.classList.toggle('pr-over-figure',!!hitFigure(event));
     });
-    ui.sheet.addEventListener('click',event=>{
+    ui.stage.addEventListener('click',event=>{
       if(event.detail && pointerStart?.dragged) {event.preventDefault();event.stopPropagation();}
     },{capture:true,signal:signal.signal});
-    listen(ui.sheet,'pointerleave',()=>ui.sheet.classList.remove('pr-over-figure'));
+    listen(ui.stage,'pointerleave',()=>ui.sheet.classList.remove('pr-over-figure'));
     function containsPoint(rect,x,y) {
       return x>=rect.left && x<=rect.right && y>=rect.top && y<=rect.bottom;
     }
@@ -682,7 +771,7 @@
       menu.style.top=clamp(y+2,top,Math.max(top,Math.min(innerHeight,viewer.bottom)-menu.offsetHeight-4))+'px';
       if (keyboard) menu.firstElementChild.focus({preventScroll:true});
     }
-    listen(ui.sheet,'contextmenu',event=>showContextMenu(event));
+    listenSheet('contextmenu',event=>showContextMenu(event));
     listen(document,'pointerdown',event=>{if (!ui.contextMenu.contains(event.target)) closeContextMenu();});
     listen(document,'keydown',event=>{
       if ((event.key==='ContextMenu' || (event.shiftKey && event.key==='F10')) &&
@@ -708,7 +797,7 @@
     listen(ui.stage,'scroll',()=>closeContextMenu());
     listen(window,'resize',()=>closeContextMenu());
     listen(window,'blur',()=>closeContextMenu());
-    listen(ui.sheet,'click',run(event=>{
+    listenSheet('click',run(event=>{
       if(event.target.closest('.pr-pdf-link,.pr-pdf-note,.pr-placed-note,.pr-ink-note,.pr-placement-target')) return;
       if (window.getSelection()?.toString().trim()) return;
       const ids=marksAt(event.clientX,event.clientY);
@@ -752,7 +841,7 @@
       if (current() && book===pdf) legacyStickyLinks.set(note.id,null);
       return null;
     }
-    function addPdfLinks(sheet, annotations, viewport, annotationCanvases) {
+    function addPdfLinks(sheet, annotations, viewport, annotationCanvases, source, layer) {
       const links=el('div','pr-pdf-links'), reserved=[];
       const stickyDestinations=new Map(), byId=new Map(annotations.map(item=>[item.id,item]));
       // PDF.js does not expose annotation /NM. The exporter keeps each Text,
@@ -794,7 +883,7 @@
             if (sticky) node.classList.add('pr-note-icon');
             else {node.classList.add('pr-pdf-note-preview');node.textContent=text;}
           }
-          const source=activePage, sourceNumber=page, book=pdf;
+          const sourceNumber=source.pageNumber, book=pdf;
           const outbound=stickyDestinations.get(item.id);
           const jumpToAppendix=sticky && (outbound || item.titleObj?.str==='便利贴') ? async current=>{
             const dest=outbound || await legacyStickyDestination(book,source,annotations,item,text,current);
@@ -868,92 +957,134 @@
       const bounds=ui.sheet.getBoundingClientRect();
       ui.stage.scrollBy(bounds.left+bounds.width*anchor.u-anchor.x,bounds.top+bounds.height*anchor.v-anchor.y);
     }
-    function render(resetScroll=true,anchor=null) {
-      return guardRead(renderPage(resetScroll,anchor));
-    }
-    async function renderPage(resetScroll,anchor) {
-      cancelRender();const ticket=renderVersion;clearSelection();
-      refreshControls();status('');activePage=activeContent=activeViewport=layer=overlay=null;visibleFigures=[];pointerStart=null;
-      if (resetScroll) ui.stage.scrollTo(0,0);
-      const sheet=ui.sheet;sheet.replaceChildren();sheet.className='pr-sheet';
-      sheet.style.cssText='';
+    // All pages use the same renderer. Only the active page owns the keyboard,
+    // selection and editing controllers. Neighboring pages stay directly selectable.
+    async function renderSurface(item) {
+      const {sheet,number}=item;
+      const stale=()=>item.disposed || disposed;
       const width=Math.max(120,ui.stage.clientWidth-parseFloat(getComputedStyle(ui.stage).paddingLeft)*2);
+      sheet.dataset.page=number;
+      const overlay=item.overlay=el('div','pr-overlay');
+      overlay.setAttribute('aria-hidden','true');
       if (doc.kind==='pdf') {
-        const pdfPage=await pdf.getPage(page);
-        if (ticket!==renderVersion) return;
-        activePage=pdfPage;
+        const pdfPage=await pdf.getPage(number);
+        if (stale()) return;
+        item.pdfPage=pdfPage;
         const base=pdfPage.getViewport({scale:1});
-        canvasZoom=zoom;
-        const viewport=pdfPage.getViewport({scale:(width/base.width)*canvasZoom});
-        activeViewport=viewport;
+        const viewport=item.viewport=pdfPage.getViewport({scale:(width/base.width)*zoom});
         sheet.style.width=viewport.width+'px';sheet.style.height=viewport.height+'px';
-        // PDF.js viewport.scale is CSS pixels per physical PDF point, independent of /UserUnit.
         sheet.style.setProperty('--pr-point-size',viewport.scale+'px');
-        const canvas=el('canvas','pr-canvas');canvas.setAttribute('aria-label','原文第 '+page+' 页');
-        const ratio=Math.min(window.devicePixelRatio||1,2,Math.sqrt(7000000/(viewport.width*viewport.height)),
+        const canvas=item.canvas=el('canvas','pr-canvas');canvas.setAttribute('aria-label','原文第 '+number+' 页');
+        const budget=continuous?4_000_000:7_000_000;
+        const ratio=Math.min(window.devicePixelRatio||1,2,Math.sqrt(budget/(viewport.width*viewport.height)),
           16384/viewport.width,16384/viewport.height);
         canvas.width=Math.max(1,Math.floor(viewport.width*ratio));canvas.height=Math.max(1,Math.floor(viewport.height*ratio));
-        layer=el('div','pr-pdf-text');overlay=el('div','pr-overlay');overlay.setAttribute('aria-hidden','true');
+        const layer=item.layer=el('div','pr-pdf-text');
         sheet.append(canvas,layer,overlay);
-        restoreAnchor(anchor);
         layer.style.setProperty('--total-scale-factor',String(viewport.scale*(pdfPage.userUnit || 1)));
-        const currentLayer=layer;
         const annotationData=pdfPage.getAnnotations({intent:'display'}).catch(()=>[]);
         const lettering=(async()=>{
           try {
             const content=await pdfPage.getTextContent();
-            if (ticket!==renderVersion) return;
-            activeContent=content;currentText=plainContent(content);cacheText(pageCache,page,currentText);
-            callbacks.onPageText?.(page,currentText);
-            if (currentText) {
-              textTask=new lib.TextLayer({textContentSource:content,container:currentLayer,viewport});
-              await textTask.render();
-            } else status('此页没有可选文字。点「插图 → 框选看图」可放大局部，也可以添加书签或写笔记。');
-          } catch (e) {
-            if (ticket===renderVersion) status('此页的文字层无法读取。你仍可以查看原页、添加书签或写笔记。');
+            if (stale()) return;
+            item.content=content;item.text=plainContent(content);cacheText(pageCache,number,item.text);
+            callbacks.onPageText?.(number,item.text);
+            if (item.text) {
+              item.textTask=new lib.TextLayer({textContentSource:content,container:layer,viewport});
+              await item.textTask.render();
+            } else item.notice='此页没有可选文字。点「插图 → 框选看图」可放大局部，也可以添加书签或写笔记。';
+          } catch {
+            if (!stale()) item.notice='此页的文字层无法读取。你仍可以查看原页、添加书签或写笔记。';
           }
         })();
         const annotations=await annotationData;
-        if (ticket!==renderVersion) return;
-        // PDF.js creates separate upright canvases for notes and some widgets.
-        // Keep very large or malformed rectangles on the size-limited page canvas.
+        if (stale()) return;
+        // Keep very large or malformed annotation rectangles on the page canvas.
         const own=annotations.filter(a=>a.hasOwnCanvas && a.rect);
         const scale=Math.hypot(viewport.transform[0],viewport.transform[1])*ratio;
         const area=own.reduce((sum,a)=>{
           const w=Math.ceil(Math.abs(a.rect[2]-a.rect[0])*scale),h=Math.ceil(Math.abs(a.rect[3]-a.rect[1])*scale);
           return w>16384 || h>16384 ? Infinity : sum+w*h;
         },0);
-        const annotationCanvases=callbacks.onEmbeddedNote && own.length && area<=7000000 ? new Map() : undefined;
-        renderTask=pdfPage.render({canvasContext:canvas.getContext('2d',{alpha:false}),viewport,background:'#ffffff',annotationCanvasMap:annotationCanvases,
+        const annotationCanvases=callbacks.onEmbeddedNote && own.length && area<=budget ? new Map() : undefined;
+        item.renderTask=pdfPage.render({canvasContext:canvas.getContext('2d',{alpha:false}),viewport,background:'#ffffff',annotationCanvasMap:annotationCanvases,
           transform:[canvas.width/viewport.width,0,0,canvas.height/viewport.height,0,0]});
-        const drawing=renderTask.promise;
-        await Promise.all([drawing,lettering]);
-        if (ticket!==renderVersion) return;
-        addPdfLinks(sheet,annotations,viewport,annotationCanvases);
-        renderTask=textTask=null;
+        await Promise.all([item.renderTask.promise,lettering]);
+        if (stale()) return;
+        addPdfLinks(sheet,annotations,viewport,annotationCanvases,pdfPage,layer);
+        item.renderTask=item.textTask=null;
       } else {
-        sheet.classList.add('pr-typeset');sheet.style.fontSize=(16*zoom)+'px';
-        layer=el('article','pr-prose');overlay=el('div','pr-overlay');overlay.setAttribute('aria-hidden','true');
-        currentText=pages[page-1];
-        if (mdFigures) mdFigures.mount(layer,currentText,page);
-        else if (doc.kind==='markdown') markdownContent(layer,currentText);
-        else layer.append(el('div','pr-plain',currentText));
+        sheet.classList.add('pr-typeset');sheet.style.height='';sheet.style.fontSize=(16*zoom)+'px';
+        const layer=item.layer=el('article','pr-prose');
+        item.text=pages[number-1];
+        if (mdFigures) mdFigures.mount(layer,item.text,number);
+        else if (doc.kind==='markdown') markdownContent(layer,item.text);
+        else layer.append(el('div','pr-plain',item.text));
         sheet.append(layer,overlay);
-        restoreAnchor(anchor);
       }
-      pageReady=true;refreshControls();paint();
-      if(doc.kind==='pdf' && figureViewer) {
-        // Page reading and selection can start while image hit targets are being identified.
+      item.ready=true;
+      paintSheet(item);
+    }
+    function activate(item) {
+      if (item.disposed || !item.ready || disposed) return;
+      const changing=ui.sheet!==item.sheet;
+      if (changing) {
+        closeContextMenu();clearSelection();ui.sheet.classList.remove('pr-over-figure');
+        delete ui.sheet.dataset.r;ui.sheet=item.sheet;ui.sheet.dataset.r='sheet';
+        positionNotes?.setSheet(ui.sheet);inkNotes?.setSheet(ui.sheet);capture?.setSheet(ui.sheet);
+      }
+      surface=item;page=item.number;
+      layer=item.layer;overlay=item.overlay;currentText=item.text || '';
+      activePage=item.pdfPage;activeContent=item.content;activeViewport=item.viewport;
+      pageReady=true;visibleFigures=[];pointerStart=null;refreshControls();
+      status(item.notice);
+      if (changing) {
+        const marks=marksByPage.get(page) || emptyMarks;
+        positionNotes?.render(marks);inkNotes?.render(marks);
+        progress();
+      }
+      if (doc.kind==='pdf' && figureViewer) {
         Promise.resolve(listFigures(page)).then(items=>{
-          if(ticket===renderVersion) visibleFigures=items.filter(f=>!f.galleryOnly).sort((a,b)=>a.box.width*a.box.height-b.box.width*b.box.height);
+          if (surface===item && !item.disposed)
+            visibleFigures=items.filter(f=>!f.galleryOnly).sort((a,b)=>a.box.width*a.box.height-b.box.width*b.box.height);
         }).catch(()=>{});
       }
     }
-    async function goTo(n) {
+    function render(resetScroll=true,anchor=null,position=null) {
+      return guardRead(renderPage(resetScroll,anchor,position));
+    }
+    async function renderPage(resetScroll,anchor,position) {
+      cancelRender();clearSelection();
+      refreshControls();status('');activePage=activeContent=activeViewport=layer=overlay=null;visibleFigures=[];pointerStart=null;
+      if (resetScroll) ui.stage.scrollTo(0,0);
+      const sheet=ui.sheet;sheet.replaceChildren();sheet.className='pr-sheet';sheet.style.cssText='';
+      canvasZoom=zoom;
+      const first=surface={number:page,sheet};
+      await renderSurface(first);
+      if (first.disposed || disposed) return;
+      activate(first);
+      if (continuous && count>1) {
+        flow=window.paperContinuous.create({stage:ui.stage,count,first,activate,dispose:release,
+          load:item=>guardRead(renderSurface(item)),seek:run((n,position)=>goTo(n,position))});
+      }
+      if (anchor) restoreAnchor(anchor);
+      else if (position) restorePosition(position);
+      flow?.retainPage();
+    }
+    async function goTo(n,position=null) {
       if (!count) return;
       const target=clamp(Math.round(Number(n)||1),1,count);
-      if (target===page && pageReady) return;
-      page=target;currentText='';await render();progress();
+      if (target===page && pageReady && !position) return;
+      page=target;currentText='';await render(true,null,position);progress();
+    }
+    async function setContinuous(enabled) {
+      if (continuous===!!enabled) return continuous;
+      continuous=!!enabled;
+      if (count && pageReady) {
+        const position=readingPosition();
+        await render(true,null,position);progress();
+      }
+      return continuous;
     }
     async function setZoom(value) {
       if (!count) return;
@@ -967,6 +1098,7 @@
       // This must run synchronously before Chromium zooms the surrounding DSH window.
       event.preventDefault();
       if (!count || !layer || !event.deltaY) return;
+      if (!wheelTimer) flow?.interaction(event.target);
       const unit=event.deltaMode===1 ? 16 : event.deltaMode===2 ? ui.stage.clientHeight : 1;
       const next=clamp(zoom*Math.pow(1.15,-event.deltaY*unit/100),.5,3);
       if (next===zoom) return;
@@ -979,9 +1111,10 @@
         // Repaint the PDF at the final resolution once the wheel settles.
         ui.sheet.style.zoom=String(zoom/canvasZoom);
         clearTimeout(wheelTimer);
-        wheelTimer=setTimeout(run(()=>render(false,zoomAnchor(clientX,clientY))),120);
+        wheelTimer=setTimeout(run(async()=>{await render(false,zoomAnchor(clientX,clientY));progress();}),120);
       } else {
-        ui.sheet.style.fontSize=(16*zoom)+'px';
+        if (flow) for (const item of flow.all()) item.sheet.style.fontSize=(16*zoom)+'px';
+        else ui.sheet.style.fontSize=(16*zoom)+'px';
         paint();
       }
       restoreAnchor(anchor);refreshControls();progress();
@@ -1047,6 +1180,7 @@
         if (canJump) {
           const jump=el('button','pr-outline-title',title);
           jump.type='button';jump.onclick=run(()=>navigateSection(item));row.append(jump);
+          navigation?.watchChapter(jump,item);
         } else if (!item.items?.length) {
           row.append(el('span','pr-outline-title',title));
         }
@@ -1054,7 +1188,7 @@
     }
     async function navigateSection(item) {
       const ticket=version, nav=++linkNavigation, sourceRender=renderVersion;
-      const previous={page,zoom,left:ui.stage.scrollLeft,top:ui.stage.scrollTop};
+      const previous={page,zoom,left:ui.stage.scrollLeft,top:ui.stage.scrollTop,position:readingPosition()};
       let target=item.page, destination;
       if (!target) {
         destination=typeof item.dest==='string'?await pdf.getDestination(item.dest):item.dest;
@@ -1095,7 +1229,7 @@
             clearTimeout(arrivalTimer);
             arrivalTimer=setTimeout(()=>marker.remove(),2300);
           }
-        } else ui.stage.scrollTo(0,0);
+        } else restorePosition({x:0,y:0});
         if (previous.page!==page || previous.left!==ui.stage.scrollLeft || previous.top!==ui.stage.scrollTop) {
           linkHistory.push(previous);
           if(linkHistory.length>100) linkHistory.shift();
@@ -1111,7 +1245,9 @@
         page=saved.page;zoom=saved.zoom;await render();progress();
       }
       if(ticket!==version || nav!==linkNavigation || page!==saved.page) return;
-      ui.stage.scrollTo(saved.left,saved.top);
+      if (saved.position || continuous) restorePosition(saved.position || {x:0,y:0});
+      else ui.stage.scrollTo(saved.left,saved.top);
+      progress();
       refreshControls();ui.stage.focus({preventScroll:true});
     }));
     function closePanels() {
@@ -1122,6 +1258,7 @@
       if (!doc) return;
       const open=ui.outlineBox.hidden;closePanels();if (!open) return;
       ui.outlineBox.hidden=false;ui.outline.setAttribute('aria-expanded','true');
+      navigation?.opened();
       if (outlineReady) return;
       ui.outlineList.textContent='正在读取目录…';
       const ticket=version;
@@ -1238,13 +1375,16 @@
         count=pages.length;mdFigures?.setPages(pages);
       }
       page=clamp(parseInt(input.page,10)||1,1,count);zoom=clamp(Number(input.zoom)||1,.5,3);
+      continuous=!!input.continuous;
+      let position=input.readingPosition;
       if (Number.isSafeInteger(input.launchPage) && input.launchPage>=1 && input.launchPage<=count) {
         page=input.launchPage;
         if (Number.isSafeInteger(input.returnPage) && input.returnPage>=1 && input.returnPage<=count && input.returnPage!==page)
-          linkHistory.push({page:input.returnPage,zoom,left:0,top:0});
+          linkHistory.push({page:input.returnPage,zoom,left:0,top:0,position:input.returnPage===input.page?position:null});
+        position=null;
       }
       resizeWidth=ui.stage.clientWidth;
-      await render();if (ticket===version) progress();
+      await render(true,null,position);if (ticket===version) progress();
     }
     function destroy() {
       disposed=true;++version;++searchVersion;cancelRender();signal.abort();observer.disconnect();
@@ -1255,6 +1395,7 @@
     refreshControls();
     setGroups(callbacks.groups || window.paperAssetTags.builtinGroups);
     return {open,goTo,focusMark,setDefaultMarkStyle,setGroups,setMarks(value){indexMarks(value);refreshControls();paint();},
+      setContinuous,get continuous(){return continuous;},pagePreview,
       pageText,getPageText:pageText,getPageCount:()=>count,get pageCount(){return count;},
       get hasEmbeddedFigures(){return !!mdFigures?.hasEmbedded;},
       context:()=>({page,text:currentText,selection}),destroy};

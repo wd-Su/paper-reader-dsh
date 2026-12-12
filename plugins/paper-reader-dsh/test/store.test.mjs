@@ -59,6 +59,20 @@ test('Markdown companion images retain their paths and bytes across chunked back
   await storeCall('restore',{backup:full});
   assert.equal((await storeCall('readImage',{id,ref})).base64,full.images[0].base64);
 });
+test('progress preserves page-local coordinates and clears stale positions on a page-only jump',async t=>{
+  await temporary(t);
+  const {id}=await storeCall('importFile',textDoc);
+  const position={x:.25,y:.1,inset:.12,char:8,lineOffset:-4.5};
+  await storeCall('progress',{id,page:2,pageCount:3,zoom:1.25,position});
+  assert.deepEqual((await storeCall('get',{id})).progress.position,position);
+  for (const invalid of [{x:2,y:0},{x:0,y:NaN},{...position,inset:-.5},{...position,lineOffset:150}])
+    await assert.rejects(storeCall('progress',{id,position:invalid}),/位置无效/);
+  const backup=await storeCall('backup',{id});
+  await storeCall('deleteDoc',{id});await storeCall('restore',{backup});
+  assert.deepEqual((await storeCall('get',{id})).progress.position,position);
+  await storeCall('progress',{id,page:3});
+  assert.deepEqual((await storeCall('get',{id})).progress,{page:3,pageCount:3,zoom:1.25});
+});
 test('reading progress, page text and notes can use six-digit PDF page numbers',async t => {
   await temporary(t);
   const {id}=await storeCall('importFile',{filename:'many-pages.pdf',base64:Buffer.from('%PDF-1.7\n%%EOF').toString('base64')});
@@ -172,6 +186,42 @@ test('shelf metadata migrates in place, preserves reading order, and round trips
   backup.document.shelfInfo.updatedAt='2020-01-01T00:00:00.000Z';
   backup.document.shelfInfo.folder='旧文件夹';
   assert.deepEqual((await storeCall('restore',{backup})).shelfInfo,value);
+});
+test('annotation exchanges restore exact metadata and indexes, reject competing edits and do not undo preferences',async t=>{
+  await temporary(t);
+  const {id}=await storeCall('importFile',textDoc);
+  const save=(asset,more={})=>storeCall('saveAsset',{id,asset,history:true,...more});
+  const apply=change=>storeCall('restoreAssetState',{id,...change});
+  const create=await save({type:'annotation',id:'a',page:1,text:'初始想法',group:'idea',quote:'研究',
+    anchor:{start:1,end:3},tags:['测试'],style:'wavy'});
+  const original=create.asset;
+  const edit=await save({id:'a',text:'补充判断',color:'#bb2211',group:'question',tags:['新'],style:'underline'},
+    {ifUpdatedAt:original.updatedAt,defaultPrefs:{defaultMarkStyle:'underline'}});
+  assert.equal((await storeCall('searchAssets',{query:'#新'})).length,1);
+  const duplicate=await save({id:'a',text:'do not overwrite'},{createOnly:true});
+  assert.equal(duplicate.change,null);
+  const del=await storeCall('removeAsset',{id,assetId:'a',history:true});
+  assert.equal((await storeCall('searchAssets',{query:'#新'})).length,0);
+  const redoDelete=await apply(del.change);
+  assert.equal(redoDelete.asset.color,'#BB2211');
+  assert.equal((await storeCall('searchAssets',{query:'#新'})).length,1);
+  const redoEdit=await apply(edit.change);
+  assert.deepEqual({...redoEdit.asset,updatedAt:original.updatedAt},original);
+  assert.equal((await storeCall('searchAssets',{query:'#新'})).length,0);
+  assert.equal((await storeCall('searchAssets',{query:'#测试'})).length,1);
+  assert.equal((await storeCall('getPrefs')).defaultMarkStyle,'underline');
+  const redoCreate=await apply(create.change);
+  assert.equal((await storeCall('get',{id})).assets.length,0);
+  const other=await storeCall('importFile',{...textDoc,base64:encoded('Other paper')});
+  await assert.rejects(storeCall('restoreAssetState',{id:other.id,...redoCreate.change}),/已在别处更改/);
+  await apply(redoCreate.change);
+  await apply(redoEdit.change);
+  const deletedAgain=await apply(redoDelete.change);
+  await assert.rejects(apply(create.change),/已在别处更改/);
+  await storeCall('saveAsset',{id,asset:{id:'a',type:'note',text:'同一条记录在另一窗口已改'}});
+  await assert.rejects(apply(deletedAgain.change),/已在别处更改/);
+  await assert.rejects(save({id:'a',text:'stale'},{ifUpdatedAt:'old'}),/已在别处更改/);
+  assert.equal((await storeCall('get',{id})).assets[0].text,'同一条记录在另一窗口已改');
 });
 test('library rename survives backup and deletion removes only the managed copy and all child rows', async t => {
   const dir=await temporary(t);

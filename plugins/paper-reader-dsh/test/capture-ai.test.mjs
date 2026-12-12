@@ -66,7 +66,12 @@ test('screenshots reach native DSH image blocks and replay/backup by content add
   assert.equal(restored.assets[0].captures[0].page,2);
   const original=await storeCall('readImage',{id:doc.id,ref:turn.captures[0].ref});
   assert.equal(original.base64,red);
-  await storeCall('removeAsset',{id:doc.id,assetId:asset.id});
+  const deleted=await storeCall('removeAsset',{id:doc.id,assetId:asset.id,history:true});
+  await assert.rejects(storeCall('readImage',{id:doc.id,ref:turn.captures[0].ref}),/尚未关联/);
+  await assert.rejects(storeCall('restoreAssetState',{id:doc.id,...deleted.change,images:[navy]}),/截图/);
+  const undo=await storeCall('restoreAssetState',{id:doc.id,...deleted.change});
+  assert.equal((await storeCall('readImage',{id:doc.id,ref:turn.captures[0].ref})).base64,red);
+  await storeCall('restoreAssetState',{id:doc.id,...undo.change});
   await assert.rejects(storeCall('readImage',{id:doc.id,ref:turn.captures[0].ref}),/尚未关联/);
 });
 

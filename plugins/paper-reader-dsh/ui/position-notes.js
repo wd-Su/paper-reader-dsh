@@ -18,7 +18,8 @@
   }
   function create({sheet,stage,buttons,bar,notice,onStart,onPlace,onOpen,onMove,onError,signal,
     pageNumber=()=>1,getTextboxDefaults,createTextboxTagEditor,onSaveTextbox,getGroupColor}) {
-    let layer, drawn, target, kind, cursor, cross, shownEditor;
+    let layer, target, kind, cursor, cross, shownEditor;
+    const drawings=new WeakMap();
     let groups=window.paperAssetTags.builtinGroups;
     const editors=new Map();
     const saving=new Set();
@@ -291,16 +292,20 @@
       }
       return box;
     }
-    function render(marks) {
-      if (!layer || layer.parentNode!==sheet) {
-        layer=document.createElement('div');layer.className='pr-position-notes';sheet.append(layer);drawn=null;
+    function render(marks,destination=sheet) {
+      let drawing=drawings.get(destination);
+      if (!drawing || drawing.layer.parentNode!==destination) {
+        const node=document.createElement('div');node.className='pr-position-notes';destination.append(node);
+        drawing={layer:node};drawings.set(destination,drawing);
       }
-      if (marks===drawn) return;
-      drawn=marks;
-      const focus=document.activeElement, restore=layer.contains(focus)?focus.closest('[data-note-id]')?.dataset.noteId:null;
+      const current=destination===sheet;
+      if (current) layer=drawing.layer;
+      if (marks===drawing.marks) {if (current) showEditor();return;}
+      drawing.marks=marks;
+      const focus=document.activeElement, restore=drawing.layer.contains(focus)?focus.closest('[data-note-id]')?.dataset.noteId:null;
       const nodes=marks.filter(a=>a.type==='note' && a.placement && Object.hasOwn(labels,a.noteKind)).map(noteNode);
-      layer.replaceChildren(...nodes);
-      showEditor();
+      drawing.layer.replaceChildren(...nodes);
+      if (current) showEditor();
       if (restore) {
         const card=nodes.find(n=>n.dataset.noteId===restore);
         Array.from(card?.children || []).find(n=>n.dataset.noteAction===focus.dataset.noteAction)?.focus({preventScroll:true});
@@ -314,7 +319,16 @@
       groups=list;
       for (const editor of editors.values()) editor.refreshGroups();
     }
-    return {render,cancel,suspend,place,point,setGroups};
+    function setSheet(next) {
+      if (sheet===next) return;
+      if (shownEditor) {
+        const original=savedBox(shownEditor.id);
+        if (original) original.hidden=false;
+      }
+      sheet=next;layer=drawings.get(sheet)?.layer;
+      if (target) sheet.append(target);
+    }
+    return {render,cancel,suspend,place,point,setGroups,setSheet};
   }
   window.paperPositionNotes={create};
 })();

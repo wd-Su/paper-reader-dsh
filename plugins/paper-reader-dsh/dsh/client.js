@@ -9,10 +9,10 @@ window.__ModuleLoader__.load({
     const modelMethods = new Set(['preview', 'ask', 'imageModels']);
     const allowedMethods = new Set([
       'list', 'get', 'readFile', 'importFile', 'beginImport', 'importChunk', 'finishImport', 'abortImport', 'progress',
-      'saveAsset', 'removeAsset', 'newThread', 'deleteThread', 'exportMarkdown', 'backup', 'restore',
+      'saveAsset', 'removeAsset', 'restoreAssetState', 'newThread', 'deleteThread', 'exportMarkdown', 'backup', 'restore',
       'getPrefs','setPrefs','getGroups','saveGroup','renameDoc','deleteDoc','searchAssets', 'indexPages', 'readPages', 'readerAsset',
       'beginImage','saveImage','readImage', 'beginPdfExport','readPdfExport','finishPdfExport',
-      'wordbookSettings','paperWords','setShelfInfo', ...modelMethods
+      'wordbookSettings','paperWords','wordbookEntries','setShelfInfo', ...modelMethods
     ]);
 
     function activeRoute(ctx) {
@@ -195,10 +195,12 @@ window.__ModuleLoader__.load({
         onManual:()=>onManual({docId:id,page,annotation}),
         async onAnnotate(entry) {
           const note=[entry.phonetic,entry.translation].filter(Boolean).join('\n');
-          const asset=await host('saveAsset',{id,createOnly:true,asset:{
+          const {asset,change}=await host('saveAsset',{id,createOnly:true,history:true,asset:{
             ...annotation,type:'annotation',style:'wavy',page,text:note,
           }});
-          window.dispatchEvent(new CustomEvent('paper-reader:translation-saved',{detail:{docId:id,asset}}));
+          window.dispatchEvent(new CustomEvent('paper-reader:translation-saved',{
+            detail:{docId:id,asset,change,historyToken:params.historyToken,cardId:params.cardId}
+          }));
         },
       },frame);
       return {accepted:true};

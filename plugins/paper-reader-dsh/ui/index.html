@@ -10,6 +10,8 @@
   <link rel="stylesheet" href="./library.css">
   <link rel="stylesheet" href="./sidebar.css">
   <link rel="stylesheet" href="./selection.css">
+  <link rel="stylesheet" href="./navigation.css">
+  <link rel="stylesheet" href="./wordbook.css">
 </head>
 <body>
   <header class="topbar">
@@ -31,10 +33,14 @@
     </section>
     <section class="shelf">
       <div class="shelf-head">
-        <div class="tabs" role="group" aria-label="书库视图"><button id="shelf-docs" aria-pressed="true">全部论文</button><button id="shelf-assets" aria-pressed="false">阅读资产</button></div>
+        <div class="tabs" role="group" aria-label="书库视图">
+          <button id="shelf-docs" aria-pressed="true">全部论文</button>
+          <button id="shelf-assets" aria-pressed="false">阅读资产</button>
+          <button id="shelf-words" aria-pressed="false" aria-controls="wordbook-view">我的词库</button>
+        </div>
         <div class="row"><button id="shelf-groups" class="quiet">管理分类</button><button id="wordbook-settings" class="quiet">词库设置</button><button id="restore" class="quiet">恢复备份</button></div>
       </div>
-      <div class="shelf-tools">
+      <div class="shelf-tools" id="shelf-tools">
         <label class="searchbox"><svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="8.5" cy="8.5" r="6"/><path d="m13 13 5 5"/></svg><input id="library-query" type="search" placeholder="搜索论文名称" aria-label="搜索论文名称"></label>
         <span id="shelf-count" class="count"></span>
         <div id="shelf-options" role="group" aria-label="论文筛选与视图" hidden>
@@ -51,6 +57,30 @@
         <button type="button" id="shelf-reset" class="quiet">重置筛选</button>
       </div>
       <div id="shelf-list" class="shelf-list" aria-live="polite"></div>
+      <section id="wordbook-view" aria-label="我的词库" hidden>
+        <div class="vocab-tools">
+          <label class="searchbox">
+            <svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="8.5" cy="8.5" r="6"/><path d="m13 13 5 5"/></svg>
+            <input type="search" id="wordbook-query" aria-label="搜索词库" placeholder="搜索词句、释义、原文或论文名" maxlength="120" autocomplete="off">
+          </label>
+          <div class="vocab-scopes" role="group" aria-label="词条来源">
+            <button type="button" data-scope="paper" aria-pressed="true">论文</button>
+            <button type="button" data-scope="chat" aria-pressed="false">聊天</button>
+            <button type="button" data-scope="all" aria-pressed="false">全部</button>
+          </div>
+          <div class="vocab-commands">
+            <button id="wordbook-refresh" class="quiet" type="button">刷新</button>
+            <button id="wordbook-export" class="secondary" type="button" disabled>导出 CSV</button>
+          </div>
+        </div>
+        <p id="wordbook-status" class="meta" role="status"></p>
+        <div id="wordbook-results"></div>
+        <nav id="wordbook-paging" aria-label="全局词库分页" hidden>
+          <button id="wordbook-prev" class="quiet" type="button">上一批</button>
+          <span class="meta" id="wordbook-page"></span>
+          <button id="wordbook-next" class="quiet" type="button">下一批</button>
+        </nav>
+      </section>
     </section>
     <div class="shelf-drop" aria-hidden="true">松开即可导入论文</div>
   </main>
@@ -70,6 +100,12 @@
       </div>
       <div id="paper-options" class="reader-popover" hidden>
         <div id="reader-themes" role="group" aria-label="阅读主题"></div>
+        <div id="page-modes" role="group" aria-label="翻页方式">
+          <button id="mode-single" aria-pressed="true"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="3" width="14" height="18" rx="2"/></svg>单页</button>
+          <button id="mode-scroll" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 2v7h14V2M5 22v-9h14v9"/></svg>连续滚动</button>
+        </div>
+        <button id="history-undo" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m8 5-5 5 5 5M3 10h11a6 6 0 0 1 0 12"/></svg>撤销<span>Ctrl Z</span></button>
+        <button id="history-redo" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m16 5 5 5-5 5m5-5H10a6 6 0 0 0 0 12"/></svg>重做<span>Ctrl Y</span></button>
         <button id="manage-doc"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m4 16 12-12 4 4-12 12H4zM13 7l4 4"/></svg>管理论文</button>
         <button id="export-menu"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4"/></svg>导出与备份</button>
       </div>
@@ -173,9 +209,13 @@
   <script src="./position-notes.js" defer></script>
   <script src="./ink-notes.js" defer></script>
   <script src="./selection.js" defer></script>
+  <script src="./continuous.js" defer></script>
+  <script src="./navigation.js" defer></script>
   <script src="./reader.js" defer></script>
   <script src="./library.js" defer></script>
   <script src="./sidebar.js" defer></script>
+  <script src="./history.js" defer></script>
+  <script src="./wordbook.js" defer></script>
   <script src="./workspace.js" defer></script>
   <script src="./app.js" defer></script>
 </body>

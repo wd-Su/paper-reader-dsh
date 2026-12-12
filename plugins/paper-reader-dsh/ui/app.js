@@ -188,14 +188,19 @@
     }
     return data;
   }
+  const assetHistory=window.createAssetHistory({rpc,refresh:refreshDoc,toast,uniqueId});
   const libraryView=window.createPaperLibrary({
     rpc,el,action,modal,closeModal,wrap,toast,tagEditor,readOriginalRange,formatDate,formats,openDocument,chooseImport,
     refresh(reset=false) { if(reset) state.assetPage=0; return renderShelf(); }
+  });
+  const wordbookView=window.createWordbookView({
+    $,el,action,rpc,modal,closeModal,download,toast,openDocument,documents:()=>state.docs
   });
   async function showLibrary() {
     const ticket=++state.epoch;
     if (layout.mode!=='normal') {await rpc('readingFullscreen',{enable:false});leaveReadingLayout();}
     rememberDraft(); rememberAgentDraft(); await flushProgress(); if(ticket!==state.epoch) return;
+    assetHistory.reset();
     state.viewer?.destroy(); state.viewer=null; state.bytes=null; state.ready=false; state.location=null; state.doc=null;
     resetSidebar();
     sidebarIndex=null; $('asset-list').replaceChildren(); $('asset-tag-filter').replaceChildren();
@@ -210,11 +215,19 @@
   let activeShelfRequest;
   async function renderShelf() {
     const query=$('library-query').value.trim().toLowerCase(), docsMode=state.shelf==='docs', ticket=++state.shelfTicket;
-    pressed('shelf-docs',docsMode); pressed('shelf-assets',!docsMode);
+    const wordsMode=state.shelf==='words';
+    pressed('shelf-docs',docsMode); pressed('shelf-assets',state.shelf==='assets'); pressed('shelf-words',wordsMode);
     const label=docsMode?'搜索论文、文件夹或 #标签':'搜索阅读记录或 #标签';
     $('library-query').placeholder=label; $('library-query').setAttribute('aria-label',label);
     const list=$('shelf-list'), rows=[];
     libraryView.showControls(docsMode);
+    $('shelf-tools').hidden=list.hidden=wordsMode;
+    if (wordsMode) {
+      libraryView.pause();
+      $('shelf-resume').hidden=true;
+      return wordbookView.show();
+    }
+    wordbookView.hide();
     if(docsMode) {
       list.removeAttribute('aria-busy');
       const docs=libraryView.filter(query);
@@ -328,10 +341,12 @@
     await Promise.all([prefsReady,groupsReady]);
     const doc=typeof input==='string'?await rpc('get',{id:input}):input;
     if(ticket!==state.epoch) return;
+    assetHistory.reset(doc.id);
     state.viewer?.destroy(); state.viewer=null; state.bytes=null; state.ready=false; state.location=null;
     if (doc.groups) applyGroups(doc.groups);
     state.doc=doc; state.thread=doc.threads?.at(-1)?.id||null; state.selection=null;
     libraryView.pause();
+    wordbookView.hide();
     $('library').hidden=true; $('workspace').hidden=false; $('crumb').textContent='阅读中';
     workspaceUI.showReader(true);
     $('paper-title').textContent=$('paper-title').title=doc.title; $('paper-format').textContent=formats[doc.kind]; $('ask-status').textContent='';
@@ -358,6 +373,7 @@
         },
         defaultMarkStyle:state.prefs.defaultMarkStyle || 'highlight',
         mountToolbar:workspaceUI.mountToolbar,
+        pagePreview:n=>viewer.pagePreview(n),
         selectionActions:state.prefs.selectionActions,
         onSelectionActions:async actions=>{
           await rpc('setPrefs',{prefs:{selectionActions:actions}});
@@ -387,7 +403,9 @@
         },
         onEmbeddedNote:showEmbeddedNote,
         onMoveNote:async (id,placement)=>{
-          const saved=await rpc('saveAsset',{id:doc.id,asset:{id,placement},requireExisting:true});
+          if(state.viewer!==viewer) return;
+          const current=noteIndex(state.doc.assets).byId.get(id);
+          const saved=await assetHistory.save({id:doc.id,asset:{id,placement},requireExisting:true,ifUpdatedAt:current?.updatedAt});
           if (state.viewer!==viewer) return;
           const local=noteIndex(state.doc.assets).byId.get(id);
           if (local) {local.placement=saved.placement;local.updatedAt=saved.updatedAt;}
@@ -398,7 +416,7 @@
           const {page,quote,anchor}=selection;
           const id='translation-'+page+'-'+anchor.start+'-'+anchor.end;
           const {group,tags,color}=annotationDefaults('translation');
-          return rpc('translateSelection',{...passage,id:doc.id,title:state.doc.title,
+          return rpc('translateSelection',{...passage,id:doc.id,title:state.doc.title,historyToken:assetHistory.token,
             annotationSaved:noteIndex(state.doc.assets).byId.has(id),
             annotation:{id,quote,anchor,group,tags,color}});
         },
@@ -415,11 +433,12 @@
       state.viewer=viewer; state.bytes=data;
       const source=rangedPdf ? {size:doc.size,readRange:(begin,end,signal)=>readOriginalRange(doc,begin,end,signal)}
         : {data:doc.kind==='pdf'?data.slice():new TextDecoder().decode(data)};
-      await viewer.open({id:doc.id,kind:doc.kind,...source,title:doc.title,
-        page:doc.progress?.page||1,launchPage:launch?.page,returnPage:launch?.returnPage,
+      await viewer.open({id:doc.id,kind:doc.kind,...source,title:doc.title,continuous:state.prefs.continuous===true,
+        page:doc.progress?.page||1,readingPosition:doc.progress?.position,launchPage:launch?.page,returnPage:launch?.returnPage,
         pageCount:doc.progress?.pageCount,zoom:doc.progress?.zoom||1,marks:doc.assets||[],images:doc.images||[]});
       if(ticket!==state.epoch) return;
       state.ready=true;
+      paintReadingMode();
       if (doc.kind==='pdf' && viewer.context().page===1) libraryView.rememberPage(doc,$('viewer').querySelector('.pr-canvas'));
       if (launch?.page>viewer.pageCount) toast('引用页码超出原文范围，共 '+viewer.pageCount+' 页。');
       $('ask-agent').disabled=state.agentBusy;
@@ -431,8 +450,12 @@
       throw e;
     }
   }
+  let refreshSequence=0;
   async function refreshDoc(id) {
-    const doc=await rpc('get',{id}); if(state.doc?.id!==id) return false;
+    if(state.doc?.id!==id)return false;
+    const seq=++refreshSequence, token=assetHistory.token;
+    const doc=await rpc('get',{id});
+    if(seq!==refreshSequence || state.doc?.id!==id || assetHistory.token!==token) return false;
     if (doc.groups) applyGroups(doc.groups);
     state.doc=doc; state.viewer?.setMarks(doc.assets); renderNotes(); renderChat(); return true;
   }
@@ -591,8 +614,9 @@
   function isTranslation(asset) {
     return asset.type==='annotation' && asset.style==='wavy' && asset.tags?.some(tag=>tagKey(tag)==='翻译');
   }
-  async function saveAnnotation(docId,asset,requireExisting,scope) {
+  async function saveAnnotation(docId,asset,requireExisting,scope,ifUpdatedAt) {
     const params={id:docId,asset,requireExisting,createOnly:!requireExisting && Boolean(asset.id)};
+    if(requireExisting) params.ifUpdatedAt=ifUpdatedAt ?? noteIndex(state.doc.assets).byId.get(asset.id)?.updatedAt;
     if (scope) {
       const settings={group:asset.group,tags:asset.tags || [],color:asset.color ?? null};
       if(scope==='textbox') settings.fontSize=asset.fontSize;
@@ -600,7 +624,7 @@
       params.defaultPrefs={annotationDefaults:{[scope]:settings}};
       if(Object.hasOwn(markStyles,scope)) params.defaultPrefs.defaultMarkStyle=scope;
     }
-    const saved=await rpc('saveAsset',params);
+    const saved=await assetHistory.save(params);
     if (scope) {
       Object.assign(state.prefs.annotationDefaults ??= {},params.defaultPrefs.annotationDefaults);
       if(params.defaultPrefs.defaultMarkStyle) {
@@ -928,7 +952,7 @@
         if(asset.id || createId) updated.id=asset.id || createId;
         if(asset.anchor) updated.anchor=asset.anchor;
         const scope=makeDefault.checked?selectedScope():null;
-        await saveAnnotation(doc.id,updated,Boolean(asset.id),scope);
+        await saveAnnotation(doc.id,updated,Boolean(asset.id),scope,asset.updatedAt);
         closeModal();await refreshDoc(doc.id);
         toast(scope?'已保存批注和默认设置。':'已保存到本篇阅读笔记。');
       } catch(err) {feedback.textContent=errorMessage(err);} finally {save.disabled=false;}
@@ -948,10 +972,11 @@
     const del=action('确认删除',async()=>{
       back.disabled=del.disabled=true;
       try {
-        await rpc('removeAsset',{id:doc.id,assetId:a.id});
+        await assetHistory.remove(doc.id,a);
         if (await refreshDoc(doc.id)) {
           if (ops.isConnected) closeModal();
           toast('已删除这条'+name+'。');
+          assetHistory.offerUndo();
         }
       } catch(error) { feedback.textContent=errorMessage(error); }
       finally { back.disabled=del.disabled=false; }
@@ -967,7 +992,7 @@
   async function saveBookmark(page) {
     const doc=state.doc; if(!state.ready) throw new Error('请等待正文载入。');
     if(doc.assets.some(a=>a.type==='bookmark'&&a.page===page)) {toast('本页已有书签。');return;}
-    await rpc('saveAsset',{id:doc.id,asset:{type:'bookmark',page,text:'第 '+page+' 页',group:'evidence'}});
+    await assetHistory.save({id:doc.id,asset:{type:'bookmark',page,text:'第 '+page+' 页',group:'evidence'}});
     if(await refreshDoc(doc.id)) toast('已保存第 '+page+' 页书签。');
   }
   function draftKey() { return state.doc ? state.doc.id+'/'+(state.thread||'new') : ''; }
@@ -1149,7 +1174,7 @@
       const save=action(kept?'已收藏':'收藏到笔记',async()=>{
         save.disabled=true;
         try {
-          await rpc('saveAsset',{id:doc.id,asset:{type:'qa',id:t.id,group:'evidence',page:t.page,quote:t.quote,question:t.question,answer:t.answer,captures:t.captures}});
+          await assetHistory.save({id:doc.id,createOnly:true,asset:{type:'qa',id:t.id,group:'evidence',page:t.page,quote:t.quote,question:t.question,answer:t.answer,captures:t.captures}});
           await refreshDoc(doc.id); toast('问答已收藏到阅读笔记。');
         } finally {save.disabled=kept;}
       }); save.disabled=kept; card.append(save); $('turns').append(card);
@@ -1419,7 +1444,31 @@
     if(state.pending.has(doc.id)) for(const b of actions.children) b.disabled=true;
     box.append(actions); modal('管理论文',box);
   }
+  function paintReadingMode() {
+    const continuous=!!state.viewer?.continuous;
+    pressed('mode-scroll',continuous);pressed('mode-single',!continuous);
+  }
+  async function chooseReadingMode(continuous) {
+    const viewer=state.viewer;
+    if(!state.ready||!viewer?.setContinuous)return;
+    if(document.querySelector('.pr-ink-controls:not([hidden]),.pr-textbox-controls:not([hidden])')){
+      toast('请先保存或取消正在编辑的批注。');return;
+    }
+    $('mode-scroll').disabled=$('mode-single').disabled=true;
+    try {
+      await viewer.setContinuous(continuous);
+      if(viewer!==state.viewer)return;
+      if(!!viewer.continuous!==continuous){toast('这篇文档目前只支持单页浏览。');return;}
+      await rpc('setPrefs',{prefs:{continuous}});
+      state.prefs.continuous=continuous;
+    } finally {
+      paintReadingMode();
+      $('mode-scroll').disabled=$('mode-single').disabled=false;
+    }
+  }
   function bind() {
+    click('mode-scroll',()=>chooseReadingMode(true));
+    click('mode-single',()=>chooseReadingMode(false));
     updateReadingLayout();
     click('toggle-tools',workspaceUI.toggleFocus);
     click('toggle-notebook',workspaceUI.toggleSidebar);
@@ -1429,7 +1478,9 @@
     }
     window.addEventListener('paper-reader:fullscreen-ended',leaveReadingLayout);
     window.addEventListener('paper-reader:manual-translation',wrap(event=>editManualTranslation(event.detail)));
-    window.addEventListener('paper-reader:translation-saved',({detail:{docId,asset}})=>{
+    window.addEventListener('paper-reader:translation-saved',({detail})=>{
+      const {docId,asset}=detail;
+      assetHistory.translation(detail);
       if (state.doc?.id!==docId || noteIndex(state.doc.assets).byId.has(asset.id)) return;
       state.doc.assets=[...state.doc.assets,asset];
       state.viewer?.setMarks(state.doc.assets);
@@ -1451,6 +1502,7 @@
     click('restore',()=>$('restore-file').click());
     click('wordbook-settings',showWordbookSettings);
     click('shelf-docs',()=>changeShelf('docs')); click('shelf-assets',()=>changeShelf('assets'));
+    click('shelf-words',()=>changeShelf('words'));
     $('library-query').oninput=()=>{state.shelfTicket++;state.assetPage=0;clearTimeout(state.searchTimer);state.searchTimer=setTimeout(wrap(renderShelf),150);};
     click('tab-notes',()=>setPane('notes')); click('tab-chat',()=>setPane('chat'));
     click('tab-words',()=>setPane('words'));

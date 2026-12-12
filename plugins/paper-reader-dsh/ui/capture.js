@@ -152,7 +152,11 @@
         paint();notice.textContent='方向键移动，Shift 加方向键调整大小，Enter 加入，Esc 取消。';
       });
     }
-    return {toggle:show,cancel,isActive:()=>!!active};
+    return {toggle:show,cancel,isActive:()=>!!active,setSheet(next){
+      if(next===sheet)return;
+      if(busy)cancel();
+      sheet=next;if(active)sheet.append(select);
+    }};
   }
   window.paperCapture={encode,renderHtml,controller,maxEdge};
 })();

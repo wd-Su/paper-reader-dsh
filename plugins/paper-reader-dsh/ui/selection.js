@@ -133,8 +133,8 @@
     }
     // Keep the original passage available while interacting with the popup.
     // Do not display a moving toolbar underneath the pointer during a drag.
-    listen(ui.sheet,'pointerdown',event=>{
-      if (event.button!==0) return;
+    listen(ui.stage,'pointerdown',event=>{
+      if (event.button!==0 || !ui.sheet.contains(event.target)) return;
       dragging=true;bar.hidden=true;
       if (card) window.paperReader?.dismissTranslationCard?.(card.id);
     });

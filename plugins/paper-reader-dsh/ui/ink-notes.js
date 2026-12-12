@@ -20,7 +20,8 @@
       node.style.setProperty('--pr-ink-width',note.lineWidth ?? inkPen.defaultWidth);
     }
     const drafts=new Map();
-    let layer,drawn,pad,draft,pen;
+    const drawings=new WeakMap();
+    let pad,draft,pen;
     const controls=document.createElement('form');
     controls.className='pr-ink-controls';controls.hidden=true;controls.setAttribute('aria-label','自由画线');
     controls.innerHTML='<label>线宽（pt）<input name="width" type="number" step="any" required></label>'+
@@ -154,14 +155,16 @@
     }
     button.setAttribute('aria-pressed','false');
     button.addEventListener('click',start,{signal});
-    function render(marks) {
-      if (draft && draft.page!==pageNumber()) suspend();
-      if (layer?.parentNode!==sheet) {
-        layer=surface('pr-ink-layer');sheet.append(layer);drawn=null;
-        if (draft) {cancelStroke();sheet.append(pad);}
+    function render(marks,destination=sheet) {
+      if (destination===sheet && draft && draft.page!==pageNumber()) suspend();
+      let drawing=drawings.get(destination);
+      if (drawing?.layer.parentNode!==destination) {
+        const layer=surface('pr-ink-layer');destination.append(layer);
+        drawing={layer};drawings.set(destination,drawing);
+        if (destination===sheet && draft) {cancelStroke();sheet.append(pad);}
       }
-      if (drawn===marks) return;
-      drawn=marks;
+      if (drawing.marks===marks) return;
+      drawing.marks=marks;
       const nodes=[];
       for (const note of marks) {
         if (note.noteKind!=='ink' || !note.strokes?.length) continue;
@@ -178,9 +181,9 @@
         };
         nodes.push(group);
       }
-      layer.replaceChildren(...nodes);
+      drawing.layer.replaceChildren(...nodes);
     }
-    return {render,suspend};
+    return {render,suspend,setSheet(next){sheet=next;}};
   }
   window.paperInkNotes={create};
 })();

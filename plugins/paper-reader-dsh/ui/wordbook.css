@@ -1,0 +1,62 @@
+.vocab-tools,.vocab-scopes,.vocab-commands,#wordbook-paging {
+  display:flex;align-items:center;gap:8px;flex-wrap:wrap;
+}
+.vocab-tools {margin:18px 0 12px;gap:14px}
+.vocab-tools .searchbox {flex:1 1 220px}
+.vocab-scopes {
+  gap:2px;padding:3px;background:var(--surface);border-radius:8px;
+}
+.vocab-scopes button {
+  background:transparent;color:var(--muted);border:0;border-radius:6px;
+  padding:5px 13px;font-size:13px;
+}
+.vocab-scopes button:hover {background:var(--bg)}
+.vocab-scopes button[aria-pressed=true] {
+  color:var(--purple);background:var(--tint);font-weight:600;
+}
+.vocab-commands {margin-left:auto}
+#wordbook-status {padding:3px 0 11px;overflow-wrap:anywhere}
+#wordbook-export:disabled,#wordbook-paging button:disabled {cursor:default}
+#wordbook-results {
+  background:var(--surface);border-radius:var(--radius);
+  padding:0 clamp(12px,2vw,22px);
+}
+.vocab-entry {
+  display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.35fr) minmax(0,1fr);
+  column-gap:clamp(14px,2.5vw,30px);row-gap:5px;padding:16px 0;overflow-wrap:anywhere;
+}
+.vocab-entry+.vocab-entry {border-top:1px solid var(--edge)}
+.vocab-term,.vocab-translation,.vocab-origin {min-width:0;white-space:pre-wrap}
+.vocab-term strong {font-size:15px;font-weight:600}
+.vocab-ipa {display:block;margin-top:3px;color:var(--muted);font-size:13px}
+.vocab-translation {line-height:1.65}
+.vocab-origin {display:flex;align-items:flex-end;flex-direction:column;gap:3px;text-align:right;font-size:13px;color:var(--muted)}
+.vocab-jump {
+  background:none;border:0;padding:0;color:var(--purple);overflow-wrap:anywhere;text-align:inherit;
+}
+.vocab-jump:hover {text-decoration:underline;text-underline-offset:3px}
+.vocab-context {grid-column:1/-1;color:var(--muted);font-size:12px}
+.vocab-context summary {width:fit-content;cursor:pointer}
+.vocab-context summary:hover {color:var(--purple)}
+.vocab-context blockquote {border-left-color:var(--teal);margin:8px 0 0;font-size:13px}
+#wordbook-paging {justify-content:center;padding:13px 0;gap:18px}
+.vocab-export {display:grid;gap:12px;overflow-wrap:anywhere}
+.vocab-export .field-label {margin:0}
+.vocab-export select {display:block;margin-top:6px;width:100%;font-weight:400}
+.vocab-export-context {display:flex;align-items:center;gap:6px;font-size:13px}
+.vocab-export-context input {margin:0}
+@media(max-width:690px) {
+  .vocab-tools {gap:10px}
+  .vocab-tools .searchbox {flex-basis:100%;max-width:none}
+  .vocab-entry {grid-template-columns:minmax(0,1fr) minmax(0,1.2fr)}
+  .vocab-origin {grid-column:1/-1;flex-direction:row;justify-content:space-between;text-align:left;gap:12px;margin-top:4px}
+  .vocab-origin time {white-space:nowrap}
+}
+@media(max-width:440px) {
+  .vocab-entry {grid-template-columns:minmax(0,1fr)}
+  .vocab-scopes button {padding:5px 8px}
+  .vocab-commands {gap:2px}
+  .vocab-tools #wordbook-export {padding:8px}
+  .vocab-origin {gap:8px;font-size:12px}
+  .shelf-head .tabs {gap:18px}
+}

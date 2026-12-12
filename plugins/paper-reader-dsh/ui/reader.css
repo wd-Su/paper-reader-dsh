@@ -111,6 +111,12 @@
   overflow: hidden;
 }
 .pr-sheet:empty { box-shadow: none; }
+.pr-page-spacer { pointer-events:none;user-select:none; }
+.pr-sheet[aria-busy="true"] { pointer-events:none;user-select:none }
+.pr-sheet[aria-busy="true"]::after {
+  content:'第 ' attr(data-page) ' 页';position:absolute;top:20px;inset-inline:0;text-align:center;color:var(--muted);
+}
+.pr-viewer .pr-retry-page {display:block;margin:20px auto;background:var(--tint);color:var(--pr-violet)}
 .pr-canvas { display: block; width: 100%; height: 100%; user-select: none; }
 .pr-pdf-text {
   position: absolute; inset: 0; overflow: clip; opacity: 1; line-height: 1; text-align: initial;

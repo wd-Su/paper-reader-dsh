@@ -207,6 +207,12 @@ def exercise(page, model, storage):
     expect(frame.locator(".pr-ink")).to_have_count(0)
     assert len(model.prompts) == 2 and len(entries(storage)) == 1
     close_card(card)
+    frame.locator(".pr-stage").press("Control+z")
+    expect(note).to_have_count(0)
+    expect(frame.locator("#history-redo")).to_be_enabled()
+    frame.locator(".pr-stage").press("Control+y")
+    expect(note).to_contain_text(TRANSLATIONS[0])
+    assert len(model.prompts) == 2 and len(entries(storage)) == 1
     fullscreen.click()
     frame.locator('[data-r="prev"]').click()
     expect(frame.locator(".pr-ink")).to_have_count(1)

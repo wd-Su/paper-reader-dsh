@@ -6,9 +6,9 @@
 
 ## 下载与安装
 
-在仓库的 **Releases** 页面找到论文阅读器的最新版本。
+在仓库的 [Releases](https://github.com/wd-Su/paper-reader-dsh/releases) 页面找到论文阅读器的最新版本。
 
-1. Windows x64 用户下载 `paper-reader-dsh-0.16.0-win32-x64.zip`，解压到一个准备长期保留的本地目录。此包包含运行依赖。
+1. Windows x64 用户下载 `paper-reader-dsh-0.17.0-win32-x64.zip`，解压到一个准备长期保留的本地目录。此包包含运行依赖。
 2. 打开 DSH 桌面端的 **插件 → 添加插件**，选择解压后直接包含 `package.json` 的 `paper-reader-dsh` 目录。
 3. 应用更改并完整退出、重新打开 DSH。点左侧 **论文阅读 → 打开阅读示例** 试用。翻译和问答需要先在 DSH 配置可用模型。
 
@@ -22,6 +22,9 @@
 | [划词翻译词库](plugins/dsh-wordbook/README.md) | `@local/dsh-wordbook` | 在 DSH 内按上下文翻译选文，把译文和出处追加到本地 JSONL 词库。 |
 
 ## 阅读体验
+
+- 在「更多操作」中切换单页和连续滚动。用缩略图找图表，悬停查看批注，按 Ctrl+Z 撤销误操作。
+- 书库的「我的词库」可跨论文搜索、回到原页并导出 CSV。
 
 - 在列表和封面网格间切换，通过收藏、文件夹、论文标签和阅读状态查找论文。
 - 用 **专注** 收起工具和侧栏。精读与专注可分别记住浅色、暖纸或深色主题。可在工具菜单中固定常用操作。
@@ -55,6 +58,6 @@ npm test
 
 ## 打包与发布
 
-在已安装项目依赖的环境下运行 `npm run release:local`，需要 Python 3.12+。此命令重新构建客户端，并在 `output/v0.16.0/` 生成版本化的 `.tgz` 和 SHA-256 校验清单。在 Windows x64 的 Node.js 环境下还会生成内含生产依赖的 ZIP。该命令仅在本地打包。
+在已安装项目依赖的环境下运行 `npm run release:local`，需要 Python 3.12+。此命令重新构建客户端，并在 `output/v0.17.0/` 生成版本化的 `.tgz` 和 SHA-256 校验清单。在 Windows x64 的 Node.js 环境下还会生成内含生产依赖的 ZIP。该命令仅在本地打包。
 
-详见 [GitHub 发布指南](docs/github-release.md) 和 [v0.16.0 发行说明](docs/releases/paper-reader-dsh-v0.16.0.md)。两款插件单独维护版本号，本次发布只包含阅读器。
+详见 [GitHub 发布指南](docs/github-release.md) 和 [v0.17.0 发行说明](docs/releases/paper-reader-dsh-v0.17.0.md)。两款插件单独维护版本号，本次发布只包含阅读器。

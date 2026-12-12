@@ -501,6 +501,7 @@
         "progress",
         "saveAsset",
         "removeAsset",
+        "restoreAssetState",
         "newThread",
         "deleteThread",
         "exportMarkdown",
@@ -524,6 +525,7 @@
         "finishPdfExport",
         "wordbookSettings",
         "paperWords",
+        "wordbookEntries",
         "setShelfInfo",
         ...modelMethods
       ]);
@@ -714,14 +716,16 @@
           onManual: () => onManual({ docId: id, page, annotation }),
           async onAnnotate(entry) {
             const note = [entry.phonetic, entry.translation].filter(Boolean).join("\n");
-            const asset = await host("saveAsset", { id, createOnly: true, asset: {
+            const { asset, change } = await host("saveAsset", { id, createOnly: true, history: true, asset: {
               ...annotation,
               type: "annotation",
               style: "wavy",
               page,
               text: note
             } });
-            window.dispatchEvent(new CustomEvent("paper-reader:translation-saved", { detail: { docId: id, asset } }));
+            window.dispatchEvent(new CustomEvent("paper-reader:translation-saved", {
+              detail: { docId: id, asset, change, historyToken: params.historyToken, cardId: params.cardId }
+            }));
           }
         }, frame);
         return { accepted: true };
