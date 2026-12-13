@@ -1520,6 +1520,8 @@
     }
   }
   function bind() {
+    const showStorage=()=>window.paperStorage.open({$,el,rpc,modal,toast,flushProgress,state});
+    click('library-storage',showStorage);click('reader-storage',showStorage);
     click('reading-summary',()=>window.paperSummary.open({doc:state.doc,$,el,action,rpc,modal,closeModal,
       download,toast,locate,currentId:()=>state.doc?.id,draft:text=>noteLinks.draft(text,'agent')}));
     click('ask-notes',noteLinks.choose);

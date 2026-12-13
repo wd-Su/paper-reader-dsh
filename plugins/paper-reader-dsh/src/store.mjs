@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { mkdir, open } from 'node:fs/promises';
-import { homedir } from 'node:os';
+import { dataDir, defaultDir } from './storage-paths.mjs';
+import { storageSchema, recordChange, saveStorageSettings } from './storage.mjs';
 import { setTimeout as wait } from 'node:timers/promises';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -23,10 +24,10 @@ const annotationStyles = new Map([
 const annotationScopes = new Set([...annotationStyles.keys(),'translation','note',...Object.keys(assetTags.noteKindLabels)]);
 const now = () => new Date().toISOString();
 const fail = message => { throw new Error(message); };
-export const dataDir = () => process.env.PAPER_READER_HOME ||
-  path.join(process.env.LOCALAPPDATA || path.join(homedir(), '.local', 'share'), 'PaperReaderDSH');
+export { dataDir };
 
 const schema = `
+${storageSchema}
 CREATE TABLE IF NOT EXISTS docs (
   id TEXT PRIMARY KEY, title TEXT NOT NULL, filename TEXT NOT NULL, kind TEXT NOT NULL, size INTEGER NOT NULL,
   createdAt TEXT NOT NULL, updatedAt TEXT NOT NULL, progress TEXT NOT NULL);
@@ -410,7 +411,7 @@ function restore(db,{backup}) {
   return state(db,id);
 }
 
-function markdown(db,{id,threadId}) {
+export function markdown(db,{id,threadId}) {
   const doc = state(db,id);
   const labels = {annotation:'批注',bookmark:'书签',note:'笔记',qa:'已收藏问答'};
   const groups = new Map(doc.groups.map(group=>[group.id,group]));
@@ -847,6 +848,7 @@ const readers = {
   getPrefs,getGroups,
 };
 const writers = {
+  saveStorageSettings,
   createFolder,moveFolder,removeFolder,moveDocuments,
   setPrefs:savePrefs,saveGroup,beginImport,finishImport,beginImage,restore,setShelfInfo,
   abortImport(db,{token}) {
@@ -913,7 +915,11 @@ export const storeMethods = new Set([...Object.keys(readers),...Object.keys(writ
 function openLibrary(directory,busyMs) {
   const db=new DatabaseSync(path.join(directory,'library.sqlite3'));
   try {
-    db.exec('PRAGMA busy_timeout='+busyMs+'; PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON;');
+    db.exec('PRAGMA busy_timeout='+busyMs);
+    if (!process.env.PAPER_READER_HOME && directory!==defaultDir() &&
+        !db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='docs'").get())
+      fail('自定义位置中的数据库不是阅读器书库，已停止读写。');
+    db.exec('PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON;');
     db.exec(schema);
     if (!foldersReady(db)) transaction(db,()=>initializeFolders(db));
     return db;
@@ -938,24 +944,35 @@ async function useLibrary(directory,work) {
   const until=Date.now()+120000;
   for (;;) {
     let db;
-    try { db=openLibrary(directory,20);return work(db); }
+    try { db=openLibrary(directory,20);return work(db,directory); }
     catch(error) {
-      if (![5,6].includes(error.errcode & 255) || Date.now()>=until) throw error;
+      if (error.code==='READER_MOVED') directory=dataDir();
+      else if (![5,6].includes(error.errcode & 255) || Date.now()>=until) throw error;
     } finally {db?.close();}
     await wait(80);
   }
 }
 
+// Check after BEGIN IMMEDIATE. An edit waiting behind a migration must follow
+// the newly published location, even when it came from a second DSH process.
+function writeTransaction(db,directory,work) {
+  return transaction(db,()=>{
+    if (directory!==dataDir()) throw Object.assign(new Error('书库位置已更新。'),{code:'READER_MOVED'});
+    return work();
+  });
+}
+
 async function writeUploadPart(dir,params,bytes) {
-  const pdf=await useLibrary(dir,db=>transaction(db,()=>appendChunk(db,params,bytes)));
+  const pdf=await useLibrary(dir,(db,current)=>writeTransaction(db,current,()=>appendChunk(db,params,bytes)));
   if (pdf) rememberPart(params.token,params.offset,bytes);
   return {offset:params.offset+bytes.length};
 }
 async function callInLibrary(dir,method,params) {
-  const result=await useLibrary(dir,db=>{
+  const result=await useLibrary(dir,(db,current)=>{
     if (Object.hasOwn(readers,method)) return transaction(db,() => readers[method](db,params),'DEFERRED');
-    return transaction(db,() => {
+    return writeTransaction(db,current,() => {
       const result=writers[method](db,params);
+      recordChange(db,method,params,result);
       if (['saveAsset','restoreAssetState','restore','finishImport'].includes(method) && searchIndexExists(db)) refreshSearchIndex(db);
       return result;
     });

@@ -111,10 +111,17 @@ def run(directory, exercise=smoke, patch="[]\n", extra_env=None, extra_bundles=N
     try:
         info=ui/"DevToolsActivePort"
         for _ in range(450):
-            if info.exists(): break
+            # On Windows the file can be visible before Electron releases its
+            # exclusive handle. Require a readable, complete port line.
+            try:
+                port, separator, _ = info.read_text().partition("\n")
+                if separator and port.isdigit(): break
+            except (FileNotFoundError, PermissionError):
+                pass
             if proc.poll() is not None: raise RuntimeError("Isolated desktop exited")
             time.sleep(.1)
-        port=info.read_text().splitlines()[0]
+        else:
+            raise TimeoutError("Isolated desktop did not advertise its debugging port")
         with sync_playwright() as playwright:
             browser=playwright.chromium.connect_over_cdp("http://127.0.0.1:"+port)
             until=time.monotonic()+45

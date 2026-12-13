@@ -656,6 +656,12 @@
       const panelId = "paper-reader";
       const modelMethods = /* @__PURE__ */ new Set(["preview", "ask", "imageModels"]);
       const allowedMethods = /* @__PURE__ */ new Set([
+        "storageInfo",
+        "storageSettings",
+        "storageBackup",
+        "storageExport",
+        "storageMigrate",
+        "storageOpen",
         "list",
         "get",
         "readFile",

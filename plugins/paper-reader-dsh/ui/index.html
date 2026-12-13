@@ -10,6 +10,7 @@
   <link rel="stylesheet" href="./library.css">
   <link rel="stylesheet" href="./folders.css">
   <link rel="stylesheet" href="./folder-dialogs.css">
+  <link rel="stylesheet" href="./storage.css">
   <link rel="stylesheet" href="./sidebar.css">
   <link rel="stylesheet" href="./selection.css">
   <link rel="stylesheet" href="./navigation.css">
@@ -21,6 +22,7 @@
   <header class="topbar">
     <div class="brand"><span class="book-logo" aria-hidden="true"></span><strong>论文阅读</strong><span class="crumb" id="crumb">我的书库</span></div>
     <div class="row library-controls" id="library-controls">
+      <button id="library-storage" class="quiet" aria-label="存储与备份" title="存储与备份"><svg viewBox="0 0 24 24" aria-hidden="true"><ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v14a8 3 0 0 0 16 0V5M4 12a8 3 0 0 0 16 0"/></svg><span>存储与备份</span></button>
       <button id="library-theme" class="quiet" aria-label="切换界面主题" title="切换界面主题"></button>
       <button id="back-dsh" class="quiet" title="返回 DSH" aria-label="返回 DSH"><span>返回 DSH</span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 18 18 6M7 6h11v11"/></svg></button>
     </div>
@@ -42,7 +44,7 @@
           <button id="shelf-assets" aria-pressed="false">阅读资产</button>
           <button id="shelf-words" aria-pressed="false" aria-controls="wordbook-view">我的词库</button>
         </div>
-        <div class="row"><button id="shelf-groups" class="quiet">管理分类</button><button id="wordbook-settings" class="quiet">词库设置</button><button id="restore" class="quiet">恢复备份</button></div>
+        <div class="row"><button id="shelf-groups" class="quiet">管理分类</button><button id="wordbook-settings" class="quiet">词库设置</button><button id="restore" class="quiet">恢复单篇备份</button></div>
       </div>
       <div id="shelf-layout">
         <aside id="folder-pane" aria-label="书库目录" hidden>
@@ -144,6 +146,7 @@
         <button id="reading-summary"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 3h14v18H5zM9 8h6m-6 4h6m-6 4h3"/></svg>阅读总结</button>
         <button id="manage-doc"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m4 16 12-12 4 4-12 12H4zM13 7l4 4"/></svg>管理论文</button>
         <button id="export-menu"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4"/></svg>导出与备份</button>
+        <button id="reader-storage"><svg viewBox="0 0 24 24" aria-hidden="true"><ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v14a8 3 0 0 0 16 0V5M4 12a8 3 0 0 0 16 0"/></svg>存储与备份</button>
       </div>
     </div>
     <div class="reading-layout">
@@ -227,6 +230,77 @@
   </main>
   <input type="file" id="import-file" accept=".pdf,.md,.markdown,.txt" hidden>
   <input type="file" id="restore-file" accept=".backup,.json,application/json" hidden>
+  <template id="storage-template">
+    <div class="storage-view">
+      <div id="storage-overview">
+        <dl class="storage-stats">
+          <div><dt>文献</dt><dd id="storage-documents"></dd></div>
+          <div><dt>阅读资产</dt><dd id="storage-assets"></dd></div>
+          <div><dt>问答记录</dt><dd id="storage-turns"></dd></div>
+          <div><dt>书库大小</dt><dd id="storage-bytes"></dd></div>
+        </dl>
+        <p id="storage-warning" role="alert" hidden></p>
+        <section>
+          <div class="storage-row">
+            <h3>书库位置</h3>
+            <button class="quiet small" data-open="library">打开书库目录</button>
+            <button id="storage-change" class="secondary small">更改位置</button>
+          </div>
+          <p id="storage-directory" class="storage-path"></p>
+          <p id="storage-locked" class="meta" hidden>当前路径由环境变量 PAPER_READER_HOME 指定，无法在这里迁移。修改环境变量不会自动搬移书库。</p>
+          <p id="storage-config" class="meta" hidden></p>
+        </section>
+        <section>
+          <div class="storage-row">
+            <h3>整库备份</h3>
+            <button class="quiet small" data-open="backups">打开备份目录</button>
+            <button id="storage-backup" class="secondary small">立即备份</button>
+          </div>
+          <p id="storage-backup-dir" class="storage-path"></p>
+          <p id="storage-backup-status" class="meta"></p>
+          <div class="row storage-schedule">
+            <label>自动备份<select id="storage-hours"><option value="0">关闭</option><option value="24">每天</option><option value="168">每周</option></select></label>
+            <label>保留最近<input type="number" min="1" max="30" step="1" required id="storage-keep">份</label>
+          </div>
+          <p class="meta">DSH 运行期间，书库有变化时才自动备份。手动备份也计入保留份数，超出后删除最早的备份。翻译词库单独保存。</p>
+          <details class="meta storage-restore">
+            <summary>如何恢复整库？</summary>
+            <ol>
+              <li>打开书库目录和备份目录，然后完全退出 DSH。</li>
+              <li>将当前的 <code>library.sqlite3</code> 和同名的 <code>-wal</code>、<code>-shm</code> 文件（如有）一起移到其他目录，留作备份。</li>
+              <li>将选中的备份文件复制到书库目录，改名为 <code>library.sqlite3</code>，再启动 DSH。</li>
+            </ol>
+          </details>
+        </section>
+        <section>
+          <div class="storage-row">
+            <h3>Markdown 笔记</h3>
+            <button class="quiet small" data-open="exports">打开导出目录</button>
+            <button id="storage-export" class="secondary small">导出全部</button>
+          </div>
+          <p id="storage-export-dir" class="storage-path"></p>
+          <label class="storage-auto"><input id="storage-auto-export" type="checkbox">自动导出每篇文献的批注、书签与问答</label>
+          <p class="meta">开启后先导出全部，之后随笔记更新。保留你在外部编辑过的文件。移除文献时保留已导出的笔记。</p>
+        </section>
+      </div>
+      <div id="storage-migrate" hidden>
+        <h3>当前书库</h3>
+        <p id="storage-source" class="storage-path"></p>
+        <label for="storage-target">新书库位置</label>
+        <input id="storage-target" placeholder="请输入本机文件夹的完整路径" autocomplete="off" spellcheck="false" aria-describedby="storage-target-help">
+        <p id="storage-destination" class="storage-path" hidden></p>
+        <p class="meta" id="storage-target-help">请选择空目录，或输入尚未创建的目录。请确保新位置有足够空间容纳书库和备份。</p>
+        <p id="storage-confirmation" hidden>复制并校验通过后，阅读器只更新新书库。原书库、旧备份和已导出的笔记都留在原处，翻译词库位置不变。请保留默认目录中的 reader-location.json。</p>
+      </div>
+      <div class="storage-footer">
+        <p id="storage-message" role="status"></p>
+        <button id="storage-save" class="primary small" disabled>保存设置</button>
+        <button id="storage-back" class="quiet small" hidden>返回</button>
+        <button id="storage-next" class="primary small" hidden>下一步</button>
+        <button id="storage-confirm" class="primary small" hidden>确认迁移</button>
+      </div>
+    </div>
+  </template>
   <dialog id="sheet-modal"><div class="dialog-head"><h2 id="dialog-title"></h2><button class="quiet" id="close-dialog" aria-label="关闭">关闭</button></div><div id="dialog-content"></div></dialog>
   <div id="toast" class="toast" role="status" hidden></div>
   <script src="./bridge.js" defer></script>
@@ -259,6 +333,7 @@
   <script src="./summary.js" defer></script>
   <script src="./note-links.js" defer></script>
   <script src="./workspace.js" defer></script>
+  <script src="./storage.js" defer></script>
   <script src="./app.js" defer></script>
 </body>
 </html>

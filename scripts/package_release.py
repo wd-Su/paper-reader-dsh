@@ -30,12 +30,17 @@ def pack(staging):
     names = {f["path"] for f in artifact["files"]}
     required = {"package.json", "cordis.patch.yml", "dist/client.js", "dsh/host.mjs",
                 "src/wordbook/service.mjs", "src/fonts/OFL.txt", "ui/index.html",
-                "ui/workspace.js", "ui/library.js", "ui/selection.js", "ui/sidebar.js"}
+                "ui/workspace.js", "ui/library.js", "ui/selection.js", "ui/sidebar.js",
+                "src/shelf-folders.mjs", "ui/folders.js", "ui/folder-dialogs.js", "ui/folders.css", "ui/folder-dialogs.css",
+                "src/storage.mjs", "src/storage-paths.mjs", "src/storage-worker.mjs", "src/storage-markdown.mjs",
+                "ui/storage.css", "ui/storage.js"}
     if required - names:
         raise RuntimeError(f"Missing plugin files: {required - names}")
     for name in names:
-        if (set(name.split("/")) & {"node_modules", "entries", ".dsh", ".env", "wordbook.json"}
-                or name.endswith((".sqlite3", ".db", ".log", ".jsonl", ".reader.json", ".reader.backup", ".pdf"))):
+        if (set(name.split("/")) & {"node_modules", "entries", ".dsh", ".env", "wordbook.json",
+                                   "reader-location.json", "exports", "backups"}
+                or name.endswith((".sqlite3", ".sqlite3-wal", ".sqlite3-shm", ".db", ".log", ".jsonl",
+                                  ".reader.json", ".reader.backup", ".pdf", ".tmp"))):
             raise RuntimeError(f"Unexpected data in archive: {name}")
     return archive
 

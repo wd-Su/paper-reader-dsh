@@ -23,6 +23,10 @@ Thumbs.db
 .dsh/
 PaperReaderDSH/
 paper-reader-data/
+reader-location.json
+.paper-reader-*.tmp
+exports/
+backups/
 entries/
 wordbook.json
 *.jsonl

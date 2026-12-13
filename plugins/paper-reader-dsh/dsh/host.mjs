@@ -2,6 +2,7 @@ import { readFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import { storeCall } from '../src/store.mjs';
+import { storageCall, storageMethods, startStorageTasks } from '../src/storage.mjs';
 import assetTags from '../ui/asset-tags.cjs';
 import { beginPdfExport, readPdfExport, finishPdfExport } from '../src/pdf-export.mjs';
 import { agentLocator, agentPages, pageImage } from '../src/agent-reader.mjs';
@@ -22,12 +23,12 @@ const panelMethods=new Set([
   'saveAsset','removeAsset','restoreAssetState','newThread','deleteThread','exportMarkdown','backup','restore',
   'getPrefs','setPrefs','getGroups','saveGroup','renameDoc','deleteDoc','searchAssets','indexPages','readPages','beginImage','saveImage','readImage'
 ]);
-const styles=['style.css','reader.css','workspace.css','library.css','folders.css','folder-dialogs.css','sidebar.css','selection.css','navigation.css','wordbook.css','summary.css','note-links.css'];
+const styles=['style.css','reader.css','workspace.css','library.css','folders.css','folder-dialogs.css','storage.css','sidebar.css','selection.css','navigation.css','wordbook.css','summary.css','note-links.css'];
 const scripts=['bridge.js','vendor/notes/markdown-it.js','vendor/notes/katex.js','vendor/notes/texmath.js',
   'prose.js','pdf-figures.js','page-text.cjs','citations.cjs','pdf-range.cjs','asset-tags.cjs','color-palette.js',
   'mark-geometry.cjs','markdown-figures.js','figure-viewer.js','capture.js','position-notes.js','ink-notes.js',
   'selection.js','continuous.js','navigation.js','reader.js','folder-dialogs.js','folders.js','library.js',
-  'sidebar.js','history.js','wordbook.js','summary.js','note-links.js','workspace.js','app.js'];
+  'sidebar.js','history.js','wordbook.js','summary.js','note-links.js','workspace.js','storage.js','app.js'];
 const files=['index.html',...styles,...scripts];
 async function renderPanel() {
   const [template,...sources] = await Promise.all(files.map(n=>readFile(new URL(n,uiRoot),'utf8')));
@@ -54,6 +55,7 @@ function assetFile(name) {
 export async function call(method,args={},context={}) {
   if (!args || typeof args!=='object' || Array.isArray(args)) throw new Error('操作参数无效。');
   if (panelMethods.has(method)) return storeCall(method,args);
+  if (storageMethods.has(method)) return storageCall(method,args,storeCall);
   switch(method) {
     case 'beginPdfExport': return beginPdfExport(args);
     case 'readPdfExport': return readPdfExport(args);
@@ -124,6 +126,7 @@ export function pageImageTool(ctx) {
 
 const json=(value,status=200)=>Response.json(value,{status,headers:{'cache-control':'no-store','x-content-type-options':'nosniff'}});
 export function apply(ctx) {
+  startStorageTasks(ctx);
   const wordbook=createWordbook();
   ctx.connection.fetch.register({path:'/api/paper-reader',methods:['POST'],requestBody:'buffered',async fetch(request){
     if (request.headers.get('content-type')?.split(';')[0].trim()!=='application/json') return json({error:'请求需要 JSON 格式。'},415);
