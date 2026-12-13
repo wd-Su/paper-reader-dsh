@@ -1,0 +1,32 @@
+.folder-dialog,.folder-pick{--warning:light-dark(#ad353d,#ff9fa8);min-width:0;overflow-wrap:anywhere}
+.folder-dialog svg,.folder-pick svg{width:18px;height:18px;flex:none;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linejoin:round;stroke-linecap:round}
+.folder-dialog .field-label{margin-top:16px}
+.folder-dialog #folder-name,.folder-targets input[type=search]{display:block;width:100%;color:var(--ink);background:var(--surface);font-size:14px;font-weight:400;border:1px solid var(--edge);border-radius:7px;padding:8px 10px}
+.folder-dialog #folder-name{margin-top:6px}
+.folder-location{display:flex;align-items:center;gap:9px;margin-bottom:14px;padding:10px 12px;border-radius:8px;background:var(--tint);color:var(--purple);font-weight:550}
+.folder-location span,.folder-doc-title{overflow:auto;max-height:5em}
+.folder-doc-title{margin-bottom:10px}
+.folder-dialog p+p,.folder-dialog .meta{margin-top:7px}
+.folder-commands{display:grid;gap:4px}
+.folder-commands button{display:flex;align-items:center;gap:12px;padding:11px 12px}
+.folder-commands button:last-child,.folder-dialog .feedback{color:var(--warning)}
+.folder-commands button:last-child{margin-top:4px}
+.folder-dialog .folder-danger{background:var(--warning);border-color:var(--warning);color:light-dark(white,#351014)}
+.folder-dialog .dialog-actions button:disabled{cursor:not-allowed}
+.folder-pick{margin:6px 0 10px;font-size:13px;color:var(--purple)}
+.folder-pick summary{cursor:pointer;width:max-content;max-width:100%}
+.folder-pick .folder-targets{margin-top:8px}
+.folder-destinations{max-height:clamp(115px,36vh,330px);overflow-y:auto;overscroll-behavior:contain;scrollbar-width:thin;margin-top:10px;border:1px solid var(--edge);border-radius:8px;padding:5px}
+.folder-pick .folder-destinations{max-height:min(24vh,210px)}
+.folder-targets .folder-target{display:flex;align-items:center;gap:9px;padding:9px 8px 9px calc(8px + var(--indent)*14px);width:100%;text-align:left;font-size:14px;line-height:1.45}
+.folder-target>span{flex:1;min-width:0;overflow-wrap:anywhere}
+.folder-target>span .meta{display:block;margin-top:2px;font-weight:400}
+.folder-target svg:first-child{color:var(--muted)}
+.folder-target[aria-pressed=false] svg:last-child{visibility:hidden}
+.folder-targets .folder-target[aria-pressed=true]{background:var(--tint);color:var(--purple);font-weight:600}
+.folder-target[aria-pressed=true] svg:first-child{color:inherit}
+.folder-target:focus-visible{outline-offset:-2px}
+@media(max-width:420px){
+  .folder-targets .folder-target{padding-left:calc(6px + var(--indent)*8px)}
+  .folder-dialog .dialog-actions button{font-size:13px;padding:9px 12px}
+}

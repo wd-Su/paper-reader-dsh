@@ -8,6 +8,8 @@
   <link rel="stylesheet" href="./reader.css">
   <link rel="stylesheet" href="./workspace.css">
   <link rel="stylesheet" href="./library.css">
+  <link rel="stylesheet" href="./folders.css">
+  <link rel="stylesheet" href="./folder-dialogs.css">
   <link rel="stylesheet" href="./sidebar.css">
   <link rel="stylesheet" href="./selection.css">
   <link rel="stylesheet" href="./navigation.css">
@@ -36,29 +38,54 @@
     <section class="shelf">
       <div class="shelf-head">
         <div class="tabs" role="group" aria-label="书库视图">
-          <button id="shelf-docs" aria-pressed="true">全部论文</button>
+          <button id="shelf-docs" aria-pressed="true">我的文献</button>
           <button id="shelf-assets" aria-pressed="false">阅读资产</button>
           <button id="shelf-words" aria-pressed="false" aria-controls="wordbook-view">我的词库</button>
         </div>
         <div class="row"><button id="shelf-groups" class="quiet">管理分类</button><button id="wordbook-settings" class="quiet">词库设置</button><button id="restore" class="quiet">恢复备份</button></div>
       </div>
-      <div class="shelf-tools" id="shelf-tools">
-        <label class="searchbox"><svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="8.5" cy="8.5" r="6"/><path d="m13 13 5 5"/></svg><input id="library-query" type="search" placeholder="搜索论文名称" aria-label="搜索论文名称"></label>
-        <span id="shelf-count" class="count"></span>
-        <div id="shelf-options" role="group" aria-label="论文筛选与视图" hidden>
-          <button type="button" id="shelf-favorites" aria-pressed="false" class="quiet">收藏</button>
-          <button type="button" id="shelf-filter-toggle" aria-expanded="false" aria-controls="shelf-filters" class="quiet"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M2 5h16M5 10h10M8 15h4"/></svg>筛选</button>
-          <button type="button" id="shelf-view-list" aria-label="列表视图" title="列表视图" aria-pressed="true" class="quiet"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 4h1m3 0h10M3 10h1m3 0h10M3 16h1m3 0h10"/></svg></button>
-          <button type="button" id="shelf-view-grid" aria-label="网格视图" title="网格视图" aria-pressed="false" class="quiet"><svg viewBox="0 0 20 20" aria-hidden="true"><rect x="2.5" y="2.5" width="6" height="6" rx="1"/><rect x="11.5" y="2.5" width="6" height="6" rx="1"/><rect x="2.5" y="11.5" width="6" height="6" rx="1"/><rect x="11.5" y="11.5" width="6" height="6" rx="1"/></svg></button>
+      <div id="shelf-layout">
+        <aside id="folder-pane" aria-label="书库目录" hidden>
+          <div id="folder-shortcuts">
+            <button id="folder-all" type="button"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 3v14M7 3v14M11 4l5 13"/></svg>全部文献<span></span></button>
+            <button id="folder-inbox" type="button"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M2 11 5 4h10l3 7v5H2zM2 11h5l1 2h4l1-2h5"/></svg>未分组<span></span></button>
+          </div>
+          <div class="folder-heading"><strong>文件夹</strong><button id="folder-root-new" type="button" title="新建顶层文件夹" aria-label="新建顶层文件夹"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 10h14M10 3v14"/></svg></button></div>
+          <nav id="folder-tree" aria-label="书库文件夹"></nav>
+        </aside>
+        <div id="shelf-main">
+          <div id="folder-head" hidden>
+            <button type="button" id="folder-toggle" class="quiet" aria-controls="folder-pane" aria-expanded="true" aria-label="切换文件夹栏"><svg viewBox="0 0 20 20" aria-hidden="true"><rect x="2" y="3" width="16" height="14" rx="2"/><path d="M7.5 3v14M4.5 7h.4m-.4 3h.4"/></svg></button>
+            <nav id="folder-trail" aria-label="当前位置"></nav>
+            <button type="button" id="folder-recursive" class="quiet" aria-pressed="false" hidden>含子文件夹</button>
+            <button type="button" id="folder-new" class="quiet"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M2 6V4h6l2 2h8v10H2zM10 8.5v5m-2.5-2.5h5"/></svg>新建文件夹</button>
+          </div>
+          <div class="shelf-tools" id="shelf-tools">
+            <label class="searchbox"><svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="8.5" cy="8.5" r="6"/><path d="m13 13 5 5"/></svg><input id="library-query" type="search" placeholder="搜索论文名称" aria-label="搜索论文名称"></label>
+            <span id="shelf-count" class="count"></span>
+            <div id="shelf-options" role="group" aria-label="论文筛选与视图" hidden>
+              <button type="button" id="folder-batch" class="quiet" aria-pressed="false">多选</button>
+              <button type="button" id="shelf-favorites" aria-pressed="false" class="quiet">收藏</button>
+              <button type="button" id="shelf-filter-toggle" aria-expanded="false" aria-controls="shelf-filters" class="quiet"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M2 5h16M5 10h10M8 15h4"/></svg>筛选</button>
+              <button type="button" id="shelf-view-list" aria-label="列表视图" title="列表视图" aria-pressed="true" class="quiet"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 4h1m3 0h10M3 10h1m3 0h10M3 16h1m3 0h10"/></svg></button>
+              <button type="button" id="shelf-view-grid" aria-label="网格视图" title="网格视图" aria-pressed="false" class="quiet"><svg viewBox="0 0 20 20" aria-hidden="true"><rect x="2.5" y="2.5" width="6" height="6" rx="1"/><rect x="11.5" y="2.5" width="6" height="6" rx="1"/><rect x="2.5" y="11.5" width="6" height="6" rx="1"/><rect x="11.5" y="11.5" width="6" height="6" rx="1"/></svg></button>
+            </div>
+          </div>
+          <div id="shelf-filters" role="group" aria-label="筛选论文" hidden>
+            <select id="shelf-status" aria-label="阅读状态"><option value="">全部状态</option><option value="unread">未读</option><option value="reading">阅读中</option><option value="read">已读</option></select>
+            <select id="shelf-tag" aria-label="论文标签"></select>
+            <button type="button" id="shelf-reset" class="quiet">重置筛选</button>
+          </div>
+          <div id="folder-batch-bar" hidden>
+            <button id="folder-select-all" type="button" class="quiet">全选</button>
+            <span id="folder-selected" role="status"></span>
+            <button id="folder-move-selected" type="button" class="primary" disabled>移动到…</button>
+            <button id="folder-batch-cancel" type="button" class="quiet">取消</button>
+          </div>
+          <div id="folder-children" hidden></div>
+          <div id="shelf-list" class="shelf-list" aria-live="polite"></div>
         </div>
       </div>
-      <div id="shelf-filters" role="group" aria-label="筛选论文" hidden>
-        <select id="shelf-status" aria-label="阅读状态"><option value="">全部状态</option><option value="unread">未读</option><option value="reading">阅读中</option><option value="read">已读</option></select>
-        <select id="shelf-folder" aria-label="文件夹"></select>
-        <select id="shelf-tag" aria-label="论文标签"></select>
-        <button type="button" id="shelf-reset" class="quiet">重置筛选</button>
-      </div>
-      <div id="shelf-list" class="shelf-list" aria-live="polite"></div>
       <section id="wordbook-view" aria-label="我的词库" hidden>
         <div class="vocab-tools">
           <label class="searchbox">
@@ -90,7 +117,7 @@
         </nav>
       </section>
     </section>
-    <div class="shelf-drop" aria-hidden="true">松开即可导入论文</div>
+    <div class="shelf-drop" aria-hidden="true">松开即可导入文献</div>
   </main>
   <main id="workspace" hidden>
     <div class="paper-head">
@@ -223,6 +250,8 @@
   <script src="./continuous.js" defer></script>
   <script src="./navigation.js" defer></script>
   <script src="./reader.js" defer></script>
+  <script src="./folder-dialogs.js" defer></script>
+  <script src="./folders.js" defer></script>
   <script src="./library.js" defer></script>
   <script src="./sidebar.js" defer></script>
   <script src="./history.js" defer></script>

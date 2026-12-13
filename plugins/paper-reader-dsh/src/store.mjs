@@ -10,6 +10,7 @@ import { searchLibraryInBackground } from './library-search-client.mjs';
 import { captureFromBase64, captureFromBytes, captureList, captureMeta, isCaptureRef } from './captures.mjs';
 import { inkPng } from './ink-image.mjs';
 import { getGroups, groupIds, saveGroup, restoreGroups } from './annotation-groups.mjs';
+import { createFolder, ensureFolder, foldersReady, initializeFolders, listFolders, moveFolder, removeFolder, requireFolder } from './shelf-folders.mjs';
 
 const MiB = 1024 * 1024;
 const textLimit = 100 * MiB;
@@ -145,12 +146,17 @@ function setShelfInfo(db,{id,info},restoring=false) {
   const {favorite=false,status='auto',folder='',tags=[]}={...current,...info};
   if (typeof favorite!=='boolean') fail('收藏状态无效。');
   if (!['auto','unread','reading','read'].includes(status)) fail('阅读状态无效。');
-  const normalized=string(folder,64,'文件夹名称').normalize('NFKC').trim();
-  if (normalized.length>64 || /[\u0000-\u001f\u007f]/u.test(normalized)) fail('文件夹名称无效。');
+  const normalized=ensureFolder(db,folder,restoring);
   const value={favorite,status,folder:normalized,tags:assetTags.normalizeTags(tags),updatedAt};
   db.prepare('INSERT INTO shelf_info(doc,data) VALUES (?,?) ON CONFLICT(doc) DO UPDATE SET data=excluded.data')
     .run(id,JSON.stringify(value));
   return value;
+}
+function moveDocuments(db,{ids,folder}) {
+  if (!Array.isArray(ids) || !ids.length) fail('请选择要移动的文档。');
+  const target=requireFolder(db,folder);
+  for (const id of new Set(ids)) setShelfInfo(db,{id,info:{folder:target}});
+  return {ok:true};
 }
 const parsedRows = rows => rows.map(row => JSON.parse(row.data));
 function docRow(db,id) {
@@ -172,13 +178,15 @@ function state(db,id) {
   return doc;
 }
 function touch(db,id) { db.prepare('UPDATE docs SET updatedAt=? WHERE id=?').run(now(),id); }
-function insertDocument(db, info, size, id) {
+function insertDocument(db, info, size, id, folder) {
   const date = now();
-  return db.prepare(`INSERT OR IGNORE INTO docs (id,title,filename,kind,size,createdAt,updatedAt,progress)
+  const inserted=db.prepare(`INSERT OR IGNORE INTO docs (id,title,filename,kind,size,createdAt,updatedAt,progress)
     VALUES (?,?,?,?,?,?,?,?)`).run(id,info.title,info.filename,info.kind,size,date,date,'{"page":1}').changes;
+  if (inserted && folder!=null && folder!=='') setShelfInfo(db,{id,info:{folder:requireFolder(db,folder)}});
+  return inserted;
 }
-function insertOriginal(db, info, bytes, id) {
-  if (!insertDocument(db,info,bytes.length,id)) return;
+function insertOriginal(db, info, bytes, id, folder) {
+  if (!insertDocument(db,info,bytes.length,id,folder)) return;
   if (info.kind === 'pdf' && bytes.length > chunkLimit) {
     const token=randomUUID();
     db.prepare('INSERT INTO pdf_sources VALUES (?,?)').run(token,id);
@@ -190,7 +198,7 @@ function importBytes(db, params, bytes, expectedId) {
   const info = fileInfo(params.filename,params.title);
   const id = inspectFile(info,bytes);
   if (expectedId !== undefined && id !== key(expectedId)) fail('备份原件校验未通过。');
-  insertOriginal(db,info,bytes,id);
+  insertOriginal(db,info,bytes,id,params.folder);
   return state(db,id);
 }
 function normalizedProgress(old,value) {
@@ -544,21 +552,22 @@ function uploadBytes(db,upload) {
     bytes.set(row.data,row.offset);
   return bytes;
 }
-function finishImport(db,{token,expectedId,backup}) {
+function finishImport(db,{token,expectedId,backup,folder}) {
   const upload = getUpload(db,token);
   if (db.prepare('SELECT 1 FROM image_uploads WHERE token=?').get(token)) fail('配图需要通过图片入口保存。');
   if (backup != null && (!expectedId || backup.document?.id !== expectedId || backup.file?.base64 != null))
     fail('备份元数据与原件标识不一致。');
   if (upload.offset!==upload.size) fail('上传未完成。');
+  if (backup!=null) folder=undefined;
   let id;
   if (db.prepare('SELECT 1 FROM pdf_sources WHERE token=? AND doc IS NULL').get(token)) {
     id=uploadedPdfId(db,upload);
     if (expectedId!==undefined && id!==key(expectedId)) fail('备份原件校验未通过。');
     const info=fileInfo(upload.filename,upload.title);
-    if (insertDocument(db,info,upload.size,id)) db.prepare('UPDATE pdf_sources SET doc=? WHERE token=?').run(id,token);
+    if (insertDocument(db,info,upload.size,id,folder)) db.prepare('UPDATE pdf_sources SET doc=? WHERE token=?').run(id,token);
   } else {
     // Text and uploads started by an older reader have the original bounded staging format.
-    id=importBytes(db,upload,uploadBytes(db,upload),expectedId).id;
+    id=importBytes(db,{...upload,folder},uploadBytes(db,upload),expectedId).id;
   }
   db.prepare('DELETE FROM uploads WHERE token=?').run(token);
   // Both the original and its annotations commit together when importing a backup.
@@ -809,6 +818,7 @@ function searchAssets(db,{query = '',tag = '',group,id,limit = 100,offset = 0,pr
     limit:integer(limit,1,1000,'返回条数'),offset:integer(offset,0,Number.MAX_SAFE_INTEGER,'记录起点')});
 }
 const readers = {
+  listFolders,
   list:db => db.prepare(summarySelect + ' ORDER BY d.updatedAt DESC,d.rowid DESC').all().map(summary),
   documentInfo:(db,{id}) => docRow(db,id),
   // Internal access by document ID for reading tools. No filesystem path is accepted.
@@ -837,6 +847,7 @@ const readers = {
   getPrefs,getGroups,
 };
 const writers = {
+  createFolder,moveFolder,removeFolder,moveDocuments,
   setPrefs:savePrefs,saveGroup,beginImport,finishImport,beginImage,restore,setShelfInfo,
   abortImport(db,{token}) {
     db.prepare('DELETE FROM uploads WHERE token=?').run(key(token));
@@ -904,6 +915,7 @@ function openLibrary(directory,busyMs) {
   try {
     db.exec('PRAGMA busy_timeout='+busyMs+'; PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON;');
     db.exec(schema);
+    if (!foldersReady(db)) transaction(db,()=>initializeFolders(db));
     return db;
   } catch(error) {db.close();throw error;}
 }

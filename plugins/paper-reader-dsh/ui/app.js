@@ -139,19 +139,20 @@
     const url = URL.createObjectURL(blob), a = el('a'); a.href=url; a.download=filename;
     document.body.append(a); a.click(); a.remove(); setTimeout(()=>URL.revokeObjectURL(url),60000);
   }
-  async function chooseImport(file,isExample=false) {
+  async function chooseImport(file,isExample=false,destination) {
     if (!file || state.importing) return;
     if (!/\.(pdf|md|markdown|txt)$/i.test(file.name)) throw new Error('请选择 PDF、Markdown 或 TXT 文档。');
     if (!file.size) throw new Error('所选文档为空。');
     if (!/\.pdf$/i.test(file.name) && file.size>textFileLimit) throw new Error('Markdown 和 TXT 文档最大支持 100 MiB。');
+    const folder=isExample?'':destination??libraryView.importFolder();
     state.importing=true; $('hero-action').disabled=true; $('hero-extra').disabled=true;
-    const button=isExample || state.docs.length?$('hero-extra'):$('hero-action'), oldLabel=button.textContent;
+    const button=isExample || (state.docs.length&&!$('hero-extra').hidden)?$('hero-extra'):$('hero-action'), oldLabel=button.textContent;
     button.textContent=isExample?'正在打开示例…':'正在导入…';
     let token;
     try {
       if(file.size<=chunkSize) {
         const data=new Uint8Array(await file.arrayBuffer());
-        const doc=await rpc('importFile',{filename:file.name,base64:asBase64(data)});
+        const doc=await rpc('importFile',{filename:file.name,base64:asBase64(data),folder});
         await openDocument(doc,data);
         return;
       }
@@ -161,7 +162,7 @@
         await rpc('importChunk',{token,offset:pos,base64:asBase64(bytes)});
         button.textContent='正在导入 '+Math.floor((pos+bytes.length)/file.size*100)+'%';
       }
-      const doc = await rpc('finishImport',{token});
+      const doc = await rpc('finishImport',{token,folder});
       token=null;
       await openDocument(doc);
     } catch (error) {
@@ -191,6 +192,15 @@
   const assetHistory=window.createAssetHistory({rpc,refresh:refreshDoc,toast,uniqueId});
   const libraryView=window.createPaperLibrary({
     rpc,el,action,modal,closeModal,wrap,toast,tagEditor,readOriginalRange,formatDate,formats,openDocument,chooseImport,
+    async reload() {
+      const ticket=state.epoch;
+      const [docs,paths]=await Promise.all([rpc('list'),rpc('listFolders')]);
+      if(ticket!==state.epoch || $('library').hidden)return;
+      state.docs=docs;
+      libraryView.populate(docs,paths);
+      state.assetPage=0;
+      await renderShelf();
+    },
     refresh(reset=false) { if(reset) state.assetPage=0; return renderShelf(); }
   });
   const wordbookView=window.createWordbookView({
@@ -206,9 +216,9 @@
     sidebarIndex=null; $('asset-list').replaceChildren(); $('asset-tag-filter').replaceChildren();
     $('workspace').hidden=true; $('library').hidden=false; $('crumb').textContent='我的书库';
     workspaceUI.showReader(false);
-    const [docs]=await Promise.all([rpc('list'),groupsReady]); if(ticket!==state.epoch) return;
+    const [docs,paths]=await Promise.all([rpc('list'),rpc('listFolders'),groupsReady,prefsReady]); if(ticket!==state.epoch) return;
     state.docs=docs;
-    libraryView.populate(docs);
+    libraryView.populate(docs,paths,state.prefs.shelfLocation);
     $('hero-action').disabled=state.importing; $('hero-extra').disabled=state.importing;
     await renderShelf();
   }
@@ -217,7 +227,7 @@
     const query=$('library-query').value.trim().toLowerCase(), docsMode=state.shelf==='docs', ticket=++state.shelfTicket;
     const wordsMode=state.shelf==='words';
     pressed('shelf-docs',docsMode); pressed('shelf-assets',state.shelf==='assets'); pressed('shelf-words',wordsMode);
-    const label=docsMode?'搜索论文、文件夹或 #标签':'搜索阅读记录或 #标签';
+    const label=docsMode?libraryView.searchLabel():'搜索阅读记录或 #标签';
     $('library-query').placeholder=label; $('library-query').setAttribute('aria-label',label);
     const list=$('shelf-list'), rows=[];
     libraryView.showControls(docsMode);
@@ -232,11 +242,11 @@
       list.removeAttribute('aria-busy');
       const docs=libraryView.filter(query);
       state.assetPage=Math.max(0,Math.min(state.assetPage,Math.ceil(docs.length/pageSize)-1));
-      $('shelf-count').textContent=docs.length+' 篇论文';
+      $('shelf-count').textContent=docs.length+(libraryView.inFolder()?' 份文献':' 篇论文');
       for(const d of docs.slice(state.assetPage*pageSize,(state.assetPage+1)*pageSize)) {
         rows.push(libraryView.row(d));
       }
-      if(!rows.length && state.docs.length) rows.push(libraryView.noResults());
+      if(!rows.length && (state.docs.length || libraryView.inFolder())) rows.push(libraryView.noResults(query));
       if(docs.length>pageSize) rows.push(pageNavigation(state.assetPage,docs.length,p=>{state.assetPage=p;return renderShelf();}));
     } else {
       const limit=40, offset=state.assetPage*limit;
@@ -1541,7 +1551,7 @@
     });
     click('back-dsh',async()=>{await flushProgress();await window.paperReader.back();});
     click('close-dialog',closeModal); click('to-library',showLibrary);
-    click('hero-action',()=>state.docs.length?openDocument(state.docs[0].id):$('import-file').click());
+    click('hero-action',libraryView.resume);
     click('hero-extra',()=>state.docs.length?$('import-file').click():chooseImport(new File([example],'论文精读操作示例.md',{type:'text/markdown'}),true));
     $('import-file').onchange=wrap(e=>{const f=e.target.files[0];e.target.value='';return chooseImport(f);});
     $('restore-file').onchange=wrap(e=>{const f=e.target.files[0];e.target.value='';return restoreBackup(f);});

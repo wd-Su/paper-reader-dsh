@@ -17,15 +17,17 @@ export const inject=['connection','tools','llm','agentDefaultModel'];
 const assetsRoot=path.dirname(createRequire(import.meta.url).resolve('pdfjs-dist/package.json'));
 const uiRoot=new URL('../ui/',import.meta.url);
 const panelMethods=new Set([
+  'listFolders','createFolder','moveFolder','removeFolder','moveDocuments',
   'list','get','setShelfInfo','importFile','readFile','beginImport','importChunk','finishImport','abortImport','progress',
   'saveAsset','removeAsset','restoreAssetState','newThread','deleteThread','exportMarkdown','backup','restore',
   'getPrefs','setPrefs','getGroups','saveGroup','renameDoc','deleteDoc','searchAssets','indexPages','readPages','beginImage','saveImage','readImage'
 ]);
-const styles=['style.css','reader.css','workspace.css','library.css','sidebar.css','selection.css','navigation.css','wordbook.css','summary.css','note-links.css'];
+const styles=['style.css','reader.css','workspace.css','library.css','folders.css','folder-dialogs.css','sidebar.css','selection.css','navigation.css','wordbook.css','summary.css','note-links.css'];
 const scripts=['bridge.js','vendor/notes/markdown-it.js','vendor/notes/katex.js','vendor/notes/texmath.js',
   'prose.js','pdf-figures.js','page-text.cjs','citations.cjs','pdf-range.cjs','asset-tags.cjs','color-palette.js',
   'mark-geometry.cjs','markdown-figures.js','figure-viewer.js','capture.js','position-notes.js','ink-notes.js',
-  'selection.js','continuous.js','navigation.js','reader.js','library.js','sidebar.js','history.js','wordbook.js','summary.js','note-links.js','workspace.js','app.js'];
+  'selection.js','continuous.js','navigation.js','reader.js','folder-dialogs.js','folders.js','library.js',
+  'sidebar.js','history.js','wordbook.js','summary.js','note-links.js','workspace.js','app.js'];
 const files=['index.html',...styles,...scripts];
 async function renderPanel() {
   const [template,...sources] = await Promise.all(files.map(n=>readFile(new URL(n,uiRoot),'utf8')));

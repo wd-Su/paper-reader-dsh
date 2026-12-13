@@ -1,0 +1,125 @@
+.folder-dragging,.folder-dragging *{user-select:none;cursor:grabbing!important}
+.folder-drag-badge{
+  position:fixed;z-index:40;pointer-events:none;max-width:min(260px,85vw);overflow:hidden;
+  white-space:nowrap;text-overflow:ellipsis;background:var(--purple);color:var(--on-accent);
+  border-radius:7px;padding:6px 11px;font-size:13px;box-shadow:0 4px 14px var(--shade)
+}
+/* Keep the document list usable when the reader is embedded in a narrow panel. */
+#shelf-layout.has-folders{
+  display:grid;grid-template-columns:clamp(190px,21vw,212px) minmax(0,1fr);
+  gap:clamp(14px,2vw,26px);align-items:start;
+}
+#shelf-main{min-width:0;container-type:inline-size}
+#shelf-resume{min-height:118px}
+#shelf-resume.welcome{padding-block:18px}
+#folder-pane{
+  position:sticky;top:10px;max-height:calc(100dvh - 22px);min-width:0;overflow:auto;
+  scrollbar-width:thin;margin-top:17px;padding:8px;border-radius:var(--radius);background:var(--surface);
+}
+#folder-pane button,#folder-trail button,.folder-child{
+  display:flex;align-items:center;border:0;background:none;border-radius:7px;
+  color:inherit;font-size:13px;text-align:left;min-width:0;
+}
+#folder-pane button:focus-visible,#folder-trail button:focus-visible{outline-offset:-2px;outline-width:2px}
+#folder-shortcuts,#folder-tree{display:grid;grid-template-columns:minmax(0,1fr);gap:2px}
+#folder-shortcuts>button{width:100%;gap:9px;padding:9px 12px;font-weight:550}
+#folder-shortcuts>button span,.folder-count{
+  margin-left:auto;color:var(--muted);font-size:12px;font-weight:400;
+  font-variant-numeric:tabular-nums;flex:none;
+}
+.folder-heading{
+  display:flex;align-items:center;justify-content:space-between;gap:5px;
+  margin:7px 4px 3px;padding:9px 0 0 8px;border-top:1px solid var(--edge);color:var(--muted);font-size:12px;
+}
+.folder-heading strong{font-weight:550}
+.folder-row{display:flex;align-items:center;min-width:0;padding-left:calc(var(--level,0)*11px);border-radius:7px}
+.folder-title{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#folder-pane .folder-go{flex:1;gap:7px;min-height:35px;padding:4px 3px 4px 1px}
+.folder-go svg{color:var(--muted)}
+#folder-pane :is(.folder-expand,.folder-more,#folder-root-new),#folder-trail .folder-actions{
+  padding:0;justify-content:center;flex:none;width:25px;height:26px;color:var(--muted);
+}
+#folder-pane .folder-expand{width:20px}
+.folder-expand svg{width:13px;height:13px}
+.folder-expand[aria-expanded=true] svg{transform:rotate(90deg)}
+.folder-expand:disabled{visibility:hidden}
+#folder-pane :is(.folder-row,#folder-shortcuts>button):hover{background:var(--bg)}
+#folder-pane :is(.is-current,#folder-shortcuts [aria-current=location]){
+  color:var(--purple);background:var(--tint);font-weight:600;
+}
+#folder-pane :is(.is-current,#folder-shortcuts [aria-current=location]) :is(svg,span,.folder-count){color:inherit}
+#folder-pane :is(.folder-expand,.folder-more,#folder-root-new):hover,
+#folder-trail button:hover{background:var(--tint);color:var(--purple)}
+@media(hover:hover) and (pointer:fine){
+  .folder-row:not(.is-current,:hover,:focus-within) .folder-more{opacity:0}
+}
+
+/* A long breadcrumb scrolls within its own track. Keep actions visible. */
+#folder-head,#folder-trail,#folder-batch-bar{display:flex;align-items:center;gap:6px;min-width:0}
+#folder-head{margin:18px 0 12px}
+#folder-head+.shelf-tools{margin:0 0 14px}
+#folder-head>.quiet{padding:6px;flex:none}
+#folder-head #folder-toggle[aria-expanded=true],#folder-recursive[aria-pressed=true]{color:var(--purple);background:var(--tint)}
+#folder-head #folder-new{color:var(--purple);font-weight:550}
+#folder-trail{gap:1px;flex:1;overflow-x:auto;scrollbar-width:thin;white-space:nowrap;color:var(--muted)}
+#folder-trail>svg{width:13px;height:13px}
+#folder-trail .folder-crumb{
+  display:block;flex:none;max-width:min(180px,80%);padding:5px;
+  overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
+}
+#folder-trail :is(.folder-crumb[aria-current],.folder-crumb.is-current){color:var(--ink);font-weight:650;font-size:15px}
+#folder-children{
+  display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,176px),1fr));
+  gap:9px;margin-bottom:14px;
+}
+.folder-child{
+  padding:12px 13px;gap:10px;background:var(--surface);
+  color:var(--ink);font-size:14px;font-weight:550;min-height:48px;
+}
+.folder-child svg{color:var(--purple);width:21px;height:21px;fill:var(--tint)}
+.folder-child:hover{color:var(--purple);box-shadow:0 1px 5px var(--shade)}
+#shelf-layout .is-drop{
+  background:var(--tint);color:var(--purple);box-shadow:inset 0 0 0 2px var(--purple);
+}
+.folder-empty{display:flex;flex-wrap:wrap;align-items:center;justify-content:center;gap:4px}
+
+#folder-batch-bar{
+  flex-wrap:wrap;position:sticky;top:6px;z-index:2;margin:0 0 12px;padding:6px 9px;gap:5px;
+  color:var(--purple);font-size:13px;background:var(--tint);border-radius:8px;
+}
+#folder-batch-bar #folder-selected{margin-right:auto}
+#folder-batch-bar .primary{padding:7px 12px}
+#folder-batch-bar .primary:disabled{cursor:not-allowed}
+.shelf-item .folder-check{flex:none;width:17px;height:17px;cursor:pointer;margin:0 7px 0 0;accent-color:var(--purple)}
+.shelf-grid .shelf-item:has(.folder-check){position:relative}
+.shelf-grid .shelf-item .folder-check{position:absolute;top:12px;left:12px;margin:0}
+#shelf-main .shelf-item.is-selected{background:var(--tint);border-radius:8px}
+#shelf-main .shelf-grid .shelf-item.is-selected{border-color:var(--purple)}
+
+@media(max-width:780px){
+  #shelf-layout.has-folders{display:block}
+  #folder-pane{position:static;max-height:clamp(160px,38dvh,360px)}
+  #folder-pane .folder-go{min-height:38px}
+  #folder-pane .folder-more{opacity:1}
+}
+@container (max-width:635px){
+  #shelf-tools{gap:7px 10px}
+  #shelf-tools .searchbox{flex-basis:70%;max-width:none}
+  #shelf-tools #hero-extra{margin-left:auto}
+  #shelf-options{gap:1px}
+  #shelf-options button.quiet{padding:5px}
+  #shelf-main .paper-date{display:none}
+  #folder-children{grid-template-columns:repeat(auto-fill,minmax(min(100%,143px),1fr));gap:8px}
+}
+@container (max-width:455px){
+  #folder-head{flex-wrap:wrap;gap:3px}
+  #folder-head #folder-toggle{padding:5px}
+  #folder-head:has(#folder-recursive:not([hidden])) #folder-trail{flex-basis:calc(100% - 36px)}
+  #folder-head #folder-recursive{margin-left:auto}
+  #folder-head #folder-new{margin-left:auto}
+  #folder-head #folder-recursive:not([hidden])~#folder-new{margin-left:0}
+  #folder-batch-bar{padding:5px;gap:3px}
+  #folder-batch-bar button{padding-inline:6px}
+  .folder-child{gap:7px;padding:10px}
+  .folder-child svg{width:18px;height:18px}
+}

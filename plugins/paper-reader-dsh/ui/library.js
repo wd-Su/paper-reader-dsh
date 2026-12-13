@@ -126,57 +126,65 @@
     const {cover,observeCovers,pause,rememberPage}=createPreviews(helpers);
     const {tagKey}=window.paperAssetTags;
     const options=$('shelf-options'),filters=$('shelf-filters'),starred=$('shelf-favorites');
-    const folder=$('shelf-folder'),tag=$('shelf-tag'),reading=$('shelf-status');
-    let docs=[],view='list',showFavorites=false,filterOpen=false;
+    const tag=$('shelf-tag'),reading=$('shelf-status');
+    const folders=window.createLibraryFolders({...helpers,showResume});
+    let docs=[],view='list',showFavorites=false,filterOpen=false,resumeDoc;
     starred.insertAdjacentHTML('afterbegin',star);
     function updateOptions() {
-      const folders=new Set(),tags=new Map();
+      const tags=new Map();
       for(const {shelfInfo} of docs) {
-        if(shelfInfo?.folder) folders.add(shelfInfo.folder);
         for(const t of shelfInfo?.tags||[]) if(!tags.has(tagKey(t))) tags.set(tagKey(t),t);
       }
-      const prevFolder=folder.value,prevTag=tag.value;
-      folder.replaceChildren(new Option('全部文件夹',''),new Option('未分组','-'),
-        ...[...folders].sort().map(name=>new Option(name,'f'+name)));
+      const prevTag=tag.value;
       tag.replaceChildren(new Option('全部标签',''),...[...tags.values()].sort().map(t=>new Option('#'+t,tagKey(t))));
-      folder.value=folders.has(prevFolder.slice(1)) || prevFolder==='-' ? prevFolder : '';
       tag.value=tags.has(prevTag)?prevTag:'';
     }
-    function populate(list) {
+    function populate(list,paths,initial) {
       docs=list;
-      const last=docs[0],holder=$('resume-cover'),extra=$('hero-extra');
+      folders.populate(list,paths,initial);
+      updateOptions();
+      showResume();
+    }
+    function showResume() {
+      const last=docs.find(doc=>folders.includes(doc.shelfInfo?.folder||'',true));
+      const holder=$('resume-cover'),extra=$('hero-extra');
+      const caption=$('shelf-resume').querySelector('.resume-caption');
+      const emptyFolder=!last&&folders.inFolder();
+      caption.textContent=emptyFolder?'书库目录':folders.inFolder()?'当前目录上次读到':'上次读到';
+      extra.textContent=docs.length?(folders.inFolder()?'导入文献':'导入论文'):'打开阅读示例';
+      extra.hidden=!!docs.length&&!last;
+      extra.className=docs.length?'primary':'secondary';
+      if(docs.length)options.after(extra);
+      else $('resume-buttons').append(extra);
+      resumeDoc=last;
       $('shelf-resume').classList.toggle('welcome',!last);
       holder.replaceChildren();
       if(last) holder.append(cover(last));
       holder.hidden=!last;
-      $('shelf-resume').querySelector('.resume-caption').hidden=!last;
-      $('hero-title').textContent=last?.title || '从一篇论文开始';
+      caption.hidden=!last&&!emptyFolder;
+      $('hero-title').textContent=last?.title || (emptyFolder?folders.title():'从一篇论文开始');
       $('hero-title').title=last?.title || '';
       $('hero-detail').textContent=last
         ? [formats[last.kind],position(last),last.assetCount+' 条笔记与标记'].join(' · ')
-        : '拖入 PDF、Markdown 或 TXT 文件，或打开示例体验阅读、翻译与批注。';
+        : emptyFolder?'拖入 PDF、Markdown 或 TXT 文件即可添加到当前目录。':'拖入 PDF、Markdown 或 TXT 文件，或打开示例体验阅读、翻译与批注。';
       if(last?.progress?.pageCount>1) {
         const meter=el('progress');
         meter.max=last.progress.pageCount;meter.value=last.progress.page;
         meter.setAttribute('aria-label','阅读进度');
         $('hero-detail').append(meter);
       }
-      $('hero-action').textContent=last?'继续阅读':'导入论文';
-      extra.textContent=last?'导入论文':'打开阅读示例';
-      extra.className=last?'primary':'secondary';
-      if(last) options.after(extra);
-      else $('resume-buttons').append(extra);
-      updateOptions();
+      $('hero-action').textContent=last?'继续阅读':emptyFolder?'导入文献':'导入论文';
     }
     function showControls(docsMode) {
       options.hidden=!docsMode || !docs.length;
       filters.hidden=options.hidden || !filterOpen;
       const toggle=$('shelf-filter-toggle');
       toggle.setAttribute('aria-expanded',String(!filters.hidden));
-      toggle.classList.toggle('filtered',!!(folder.value||tag.value||reading.value));
+      toggle.classList.toggle('filtered',!!(tag.value||reading.value));
       starred.setAttribute('aria-pressed',String(showFavorites));
       $('shelf-list').classList.toggle('shelf-grid',docsMode && view==='grid');
-      $('shelf-resume').hidden=!docsMode && !!docs.length;
+      $('shelf-resume').hidden=!docsMode;
+      folders.show(docsMode);
     }
     function setView(mode) {
       view=mode==='grid'?'grid':'list';
@@ -191,43 +199,46 @@
       });
     }
     function clearFilters() {
-      folder.value=tag.value=reading.value='';showFavorites=false;
+      tag.value=reading.value='';showFavorites=false;
       return refresh(true);
     }
     $('shelf-filter-toggle').onclick=()=>{filterOpen=!filterOpen;showControls(true);};
     starred.onclick=wrap(()=>{showFavorites=!showFavorites;return refresh(true);});
     $('shelf-reset').onclick=wrap(clearFilters);
-    folder.onchange=tag.onchange=reading.onchange=wrap(()=>refresh(true));
+    tag.onchange=reading.onchange=wrap(()=>refresh(true));
     function filter(query) {
-      return docs.filter(doc=>{
+      const matches=docs.filter(doc=>{
         const info=doc.shelfInfo || {}, tags=info.tags || [];
         if(showFavorites && !info.favorite) return false;
         if(reading.value && status(doc)!==reading.value) return false;
-        if(folder.value && (info.folder?'f'+info.folder:'-')!==folder.value) return false;
+        if(!folders.includes(info.folder||'',query)) return false;
         if(tag.value && !tags.some(t=>tagKey(t)===tag.value)) return false;
         if(!query) return true;
         if(query.startsWith('#')) return tags.some(t=>tagKey(t).includes(tagKey(query)));
         return [doc.title,doc.filename,info.folder,...tags].some(v=>v?.toLowerCase().includes(query));
       });
+      folders.results(matches,query);
+      return matches;
     }
-    function noResults() {
+    function noResults(query) {
+      if(!query&&!showFavorites&&!tag.value&&!reading.value&&folders.inFolder())return folders.empty();
       const notice=el('div','empty','没有匹配的论文。');
       notice.append(action('清空搜索与筛选',()=>{$('library-query').value='';return clearFilters();}));
       return notice;
     }
     async function update(doc,info) {
+      const previous=doc.shelfInfo?.folder||'';
       doc.shelfInfo=await rpc('setShelfInfo',{id:doc.id,info});
+      if(previous!==doc.shelfInfo.folder)return helpers.reload();
       updateOptions();
       await refresh();
     }
     function organize(doc) {
       const info=doc.shelfInfo||{}, form=el('form','shelf-organize');
-      const folderInput=el('input'),folders=el('datalist'),choice=el('select');
+      const folderInput=el('input'),choice=el('select');
       const heading=el('p','meta',doc.title);
-      folderInput.maxLength=64;folderInput.value=info.folder||'';
-      folderInput.placeholder='输入或选择文件夹，留空移出';
-      folders.id='shelf-folders';folderInput.setAttribute('list',folders.id);
-      for(const opt of folder.options) if(opt.value.startsWith('f')) folders.append(new Option(opt.text,opt.text));
+      folderInput.maxLength=2079;folderInput.value=info.folder||'';
+      folderInput.placeholder='例如 Paper/机器学习/项目 A，留空移出';
       choice.add(new Option('自动识别','auto'));
       for(const [id,label] of Object.entries(labels)) choice.add(new Option(label,id));
       choice.value=info.status||'auto';
@@ -235,11 +246,12 @@
       form.append(heading);
       for(const [label,input] of [['书库文件夹',folderInput],['阅读状态',choice]]) {
         const field=el('label','field-label',label);field.append(input);form.append(field);
+        if(input===folderInput)form.append(folders.pick(()=>folderInput.value,path=>{folderInput.value=path;}));
       }
       const actions=el('div','dialog-actions'),save=el('button','primary','保存'),error=el('p','feedback');
       error.setAttribute('role','alert');save.type='submit';
       actions.append(action('取消',closeModal),save);
-      form.append(folders,tags.field,error,actions);
+      form.append(tags.field,error,actions);
       form.onsubmit=async event=>{
         event.preventDefault();
         const list=tags.read();
@@ -255,14 +267,14 @@
     }
     function row(doc) {
       const info=doc.shelfInfo||{}, card=el('article','shelf-item');
-      const button=action('',()=>openDocument(doc.id),'paper-row');
+      const button=action('',()=>folders.selecting()?folders.toggleDoc(doc.id):openDocument(doc.id),'paper-row');
       const body=el('span','item-body'),title=el('strong','',doc.title);
       title.title=doc.title;
       const meta=el('small','paper-metrics');
       const notes=doc.assetCount+' 条笔记';
       for(const t of [formats[doc.kind],labels[status(doc)],position(doc),notes]) meta.append(el('span','',t));
       body.append(title,meta);
-      const names=[info.folder,...(info.tags||[]).map(t=>'#'+t)].filter(Boolean).join('　');
+      const names=[folders.relative(info.folder),...(info.tags||[]).map(t=>'#'+t)].filter(Boolean).join('　');
       if(names) {
         const grouping=el('small','paper-tags',names);
         grouping.title=names;body.append(grouping);
@@ -279,12 +291,13 @@
       editButton.innerHTML=edit;editButton.title='整理文件夹、标签与阅读状态';
       for(const control of [favorite,editButton]) control.setAttribute('aria-label',control.title+' '+doc.title);
       card.append(button,el('small','grid-notes',notes),favorite,editButton);
+      folders.attachDoc(card,doc);
       return card;
     }
     const library=$('library');
     function stopDrop(){library.classList.remove('dragging');}
     document.addEventListener('dragover',e=>{
-      if(library.hidden || !e.dataTransfer?.types.includes('Files')) return;
+      if(e.defaultPrevented || library.hidden || !e.dataTransfer?.types.includes('Files')) return;
       e.preventDefault();
       if($('sheet-modal').open || $('hero-action').disabled) return;
       e.dataTransfer.dropEffect='copy';
@@ -294,13 +307,15 @@
     document.addEventListener('dragend',stopDrop);
     document.addEventListener('drop',wrap(e=>{
       stopDrop();
-      if(library.hidden || !e.dataTransfer?.types.includes('Files')) return;
+      if(e.defaultPrevented || library.hidden || !e.dataTransfer?.types.includes('Files')) return;
       e.preventDefault();
       if($('sheet-modal').open || $('hero-action').disabled) return;
       const files=e.dataTransfer.files;
       if(files.length!==1) return toast('请一次拖入一篇论文。');
       return chooseImport(files[0]);
     }));
-    return {populate,showControls,filter,row,noResults,setView,observeCovers,pause,rememberPage};
+    return {populate,showControls,filter,row,noResults,setView,observeCovers,pause,rememberPage,
+      searchLabel:folders.searchLabel,inFolder:folders.inFolder,importFolder:folders.importFolder,
+      resume:()=>resumeDoc?openDocument(resumeDoc.id):$('import-file').click()};
   };
 })();
