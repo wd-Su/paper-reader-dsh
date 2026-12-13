@@ -122,7 +122,8 @@ async function openDirectory(kind) {
   const command=process.platform==='win32'?path.join(process.env.SystemRoot || 'C:\\Windows','explorer.exe'):
     process.platform==='darwin'?'/usr/bin/open':'xdg-open';
   await new Promise((resolve,reject)=>{
-    const child=spawn(command,[folder],{shell:false,stdio:'ignore',windowsHide:true});
+    // This process opens the user's folder. Hiding it also hides Explorer's window.
+    const child=spawn(command,[folder],{shell:false,stdio:'ignore',windowsHide:false});
     child.once('error',()=>reject(new Error('无法打开系统文件管理器，请复制目录路径。')));
     child.once('spawn',()=>{child.unref();resolve();});
   });

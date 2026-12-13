@@ -190,6 +190,8 @@ Windows 默认书库为 `%LOCALAPPDATA%\PaperReaderDSH\library.sqlite3`，包含
 
 ## 开发验证
 
+在 Windows 上运行 `python test/native-open-directories.py`（另需 pywin32），从隔离的 DSH 实例点击书库、备份、导出目录按钮。测试会短暂打开资源管理器，核对路径和窗口可见性，然后关闭测试目录窗口。
+
 `python test/native-position-notes.py` 在隔离的 DSH 桌面实例中验证页内放置、编辑、拖动、缩放、重开和删除。`python test/native-note-paging.py` 验证 1,200 条笔记的标签筛选和分页。`node scripts/benchmark-asset-search.mjs 100000` 在临时书库生成 10 万条模拟记录，分别测首次建索引、精确标签、普通关键词和旧版查询耗时。
 
 `python test/native-pdf-note-links.py` 在桌面版生成含两种字号和便利贴的 PDF，验证原稿与导出件均可读到便利贴全文、从原文跳到附录的对应条目，以及从不同条目跳回各自的原文坐标。可通过 `PAPER_READER_QA_NOTE_LINKS_PDF` 保存这份导出件。
