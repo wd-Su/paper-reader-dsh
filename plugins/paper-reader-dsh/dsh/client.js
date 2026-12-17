@@ -8,8 +8,10 @@ window.__ModuleLoader__.load({
     const React = require('react');
     const h = React.createElement;
     const panelId = 'paper-reader';
-    const modelMethods = new Set(['preview', 'ask', 'imageModels']);
+    const modelMethods = new Set(['preview', 'ask', 'imageModels','lessonModels','lessonStart','lessonTest','lessonRetry']);
     const allowedMethods = new Set([
+      'lessonInfo','lessonSettings','lessonTemplate','lessonSaveTemplate','lessonDeleteTemplate',
+      'lessonJobs','lessonCancel','lessonRead','lessonOpen','lessonEdit',
       'storageInfo','storageSettings','storageBackup','storageExport','storageMigrate','storageOpen',
       'list', 'get', 'readFile', 'importFile', 'beginImport', 'importChunk', 'finishImport', 'abortImport', 'progress',
       'listFolders','createFolder','moveFolder','removeFolder','moveDocuments',

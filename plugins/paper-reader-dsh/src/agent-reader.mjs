@@ -50,7 +50,7 @@ export async function openSource(doc, bytes) {
   }
 }
 
-async function openLibrarySource(doc) {
+export async function openLibrarySource(doc) {
   if (doc.kind === 'pdf') return openSource(doc);
   const {bytes} = await storeCall('agentOriginal',{id:doc.id});
   return openSource(doc,bytes);

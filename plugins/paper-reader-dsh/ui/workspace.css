@@ -47,6 +47,10 @@ body:has(#workspace:not([hidden])) .topbar { display:none }
 .paper-title {flex:1;min-width:0;border-left:1px solid var(--edge);padding-inline:12px 4px}
 .paper-title h1 { font-size:14px; font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--ink) }
 .reading-controls,.compact-paging { display:flex; align-items:center; gap:2px; flex:none }
+.reading-controls #lesson-launch {color:var(--purple)}
+#reader-notebook .notebook-tabs {gap:clamp(9px,1.5vw,20px);white-space:nowrap}
+@media(max-width:1039px){#lesson-launch span{display:none}}
+@media(max-width:380px){.reading-controls #lesson-launch{display:none}}
 .reading-controls #back-dsh span,.reading-controls #toggle-fullscreen span,.reading-controls #toggle-tools span { display:none }
 .compact-paging { border-right:1px solid var(--edge);padding-right:8px;font-size:12px;white-space:nowrap;font-variant-numeric:tabular-nums }
 .compact-paging button { font:20px/1 Georgia, serif }

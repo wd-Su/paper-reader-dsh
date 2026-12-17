@@ -206,11 +206,18 @@
   const wordbookView=window.createWordbookView({
     $,el,action,rpc,modal,closeModal,download,toast,openDocument,documents:()=>state.docs,prefs:()=>state.prefs
   });
+  function showLessons(){
+    if (!layout.sidebar) {layout.sidebar=true;updateReadingLayout();}
+    setPane('lessons');
+  }
+  const lessons=window.createLessons({$,el,rpc,toast,modal,closeModal,state,openDocument,showLessons,
+    goPage:page=>locate({page})});
   async function showLibrary() {
     const ticket=++state.epoch;
     if (layout.mode!=='normal') {await rpc('readingFullscreen',{enable:false});leaveReadingLayout();}
     rememberDraft(); rememberAgentDraft(); await flushProgress(); if(ticket!==state.epoch) return;
     assetHistory.reset();
+    lessons.leave();
     state.viewer?.destroy(); state.viewer=null; state.bytes=null; state.ready=false; state.location=null; state.doc=null;
     resetSidebar();
     sidebarIndex=null; $('asset-list').replaceChildren(); $('asset-tag-filter').replaceChildren();
@@ -352,6 +359,7 @@
     const doc=typeof input==='string'?await rpc('get',{id:input}):input;
     if(ticket!==state.epoch) return;
     assetHistory.reset(doc.id);
+    lessons.leave();
     state.viewer?.destroy(); state.viewer=null; state.bytes=null; state.ready=false; state.location=null;
     if (doc.groups) applyGroups(doc.groups);
     state.doc=doc; state.thread=doc.threads?.at(-1)?.id||null; state.selection=null;
@@ -443,6 +451,7 @@
             annotation:{id,quote,anchor,group,tags,color}});
         },
         onBookmark:p=>wrap(()=>saveBookmark(p.page))(),
+        onLesson:({page,quote})=>lessons.ask({page,text:quote}),
         onAsk:selection=>{
           state.selection=selection;
           $('opt-includeSelection').checked=true;
@@ -460,6 +469,7 @@
         pageCount:doc.progress?.pageCount,zoom:doc.progress?.zoom||1,marks:doc.assets||[],images:doc.images||[]});
       if(ticket!==state.epoch) return;
       state.ready=true;
+      lessons.refresh();
       paintReadingMode();
       if (doc.kind==='pdf' && viewer.context().page===1) libraryView.rememberPage(doc,$('viewer').querySelector('.pr-canvas'));
       if (launch?.page>viewer.pageCount) toast('引用页码超出原文范围，共 '+viewer.pageCount+' 页。');
@@ -486,12 +496,14 @@
     const sidebar=$('reader-notebook');
     paneScroll[state.pane]=sidebar.scrollTop;
     state.pane=which;
-    for (const name of ['notes','words','chat']) {
+    for (const name of ['notes','words','chat','lessons']) {
       pressed('tab-'+name,name===which);
       $(name+'-pane').hidden=name!==which;
     }
     sidebar.scrollTop=paneScroll[which] || 0;
     wordList.show(which==='words');
+    if (which==='lessons') lessons.activate();
+    window.dispatchEvent(new Event('paper-reader:lesson-layout'));
   }
   function setAskMode(mode) {
     state.askMode=mode; const agent=mode==='agent';
@@ -1520,6 +1532,9 @@
     }
   }
   function bind() {
+    lessons.init();
+    click('lesson-launch',()=>lessons.ask());
+    click('tab-lessons',showLessons);
     const showStorage=()=>window.paperStorage.open({$,el,rpc,modal,toast,flushProgress,state});
     click('library-storage',showStorage);click('reader-storage',showStorage);
     click('reading-summary',()=>window.paperSummary.open({doc:state.doc,$,el,action,rpc,modal,closeModal,

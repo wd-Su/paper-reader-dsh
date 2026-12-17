@@ -2,6 +2,7 @@
 <html lang="zh-CN">
 <head>
   <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="frame-src 'none'">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>论文阅读</title>
   <link rel="stylesheet" href="./style.css">
@@ -17,6 +18,7 @@
   <link rel="stylesheet" href="./wordbook.css">
   <link rel="stylesheet" href="./summary.css">
   <link rel="stylesheet" href="./note-links.css">
+  <link rel="stylesheet" href="./lessons.css">
 </head>
 <body>
   <header class="topbar">
@@ -127,6 +129,7 @@
       <div class="paper-title"><h1 id="paper-title"></h1><span class="sr" id="paper-format"></span></div>
       <div id="toolbar-slot"></div>
       <div class="reading-controls" role="group" aria-label="阅读布局">
+        <button id="lesson-launch" class="layout-toggle" type="button" title="AI 可视化讲解" aria-label="AI 可视化讲解"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 4H4a2 2 0 0 0-2 2v11a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6M9 8l6 4-6 4zM19 1l1.2 3.8L24 6l-3.8 1.2L19 11l-1.2-3.8L14 6l3.8-1.2z"/></svg><span>讲解</span></button>
         <div class="compact-paging" id="compact-paging" hidden>
           <button type="button" id="compact-prev" class="quiet" aria-label="上一页">‹</button><span id="compact-page"></span><button type="button" id="compact-next" class="quiet" aria-label="下一页">›</button>
         </div>
@@ -157,7 +160,9 @@
           <button id="tab-notes" aria-pressed="true" aria-controls="notes-pane">笔记 <span id="note-count"></span></button>
           <button id="tab-words" aria-pressed="false" aria-controls="words-pane">词库</button>
           <button id="tab-chat" aria-pressed="false" aria-controls="chat-pane">问 AI</button>
+          <button id="tab-lessons" aria-pressed="false" aria-controls="lessons-pane">讲解</button>
         </div>
+        <section id="lessons-pane" hidden></section>
         <section id="notes-pane">
           <div class="note-actions">
             <button id="new-note" class="quiet small"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 4H4a1 1 0 0 0-1 1v11a1 1 0 0 0 1 1h11a1 1 0 0 0 1-1v-6M8 12l1-3 7-7 2 2-7 7z"/></svg>写笔记</button>
@@ -334,6 +339,8 @@
   <script src="./note-links.js" defer></script>
   <script src="./workspace.js" defer></script>
   <script src="./storage.js" defer></script>
+  <script src="./lesson-dialogs.js" defer></script>
+  <script src="./lessons.js" defer></script>
   <script src="./app.js" defer></script>
 </body>
 </html>

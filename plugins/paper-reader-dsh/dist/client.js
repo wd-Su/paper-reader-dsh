@@ -654,8 +654,18 @@
       const React = require2("react");
       const h = React.createElement;
       const panelId = "paper-reader";
-      const modelMethods = /* @__PURE__ */ new Set(["preview", "ask", "imageModels"]);
+      const modelMethods = /* @__PURE__ */ new Set(["preview", "ask", "imageModels", "lessonModels", "lessonStart", "lessonTest", "lessonRetry"]);
       const allowedMethods = /* @__PURE__ */ new Set([
+        "lessonInfo",
+        "lessonSettings",
+        "lessonTemplate",
+        "lessonSaveTemplate",
+        "lessonDeleteTemplate",
+        "lessonJobs",
+        "lessonCancel",
+        "lessonRead",
+        "lessonOpen",
+        "lessonEdit",
         "storageInfo",
         "storageSettings",
         "storageBackup",

@@ -117,13 +117,12 @@ export function startStorageTasks(ctx) {
 }
 
 // The renderer may select a known folder, never a command or a path to launch.
-async function openDirectory(kind) {
-  const folder=subdirectory(dataDir(),kind,true);
+export async function openLocalItem(file) {
   const command=process.platform==='win32'?path.join(process.env.SystemRoot || 'C:\\Windows','explorer.exe'):
     process.platform==='darwin'?'/usr/bin/open':'xdg-open';
   await new Promise((resolve,reject)=>{
     // This process opens the user's folder. Hiding it also hides Explorer's window.
-    const child=spawn(command,[folder],{shell:false,stdio:'ignore',windowsHide:false});
+    const child=spawn(command,[file],{shell:false,stdio:'ignore',windowsHide:false});
     child.once('error',()=>reject(new Error('无法打开系统文件管理器，请复制目录路径。')));
     child.once('spawn',()=>{child.unref();resolve();});
   });
@@ -132,7 +131,7 @@ async function openDirectory(kind) {
 export const storageMethods=new Set(['storageInfo','storageSettings','storageBackup','storageExport','storageMigrate','storageOpen']);
 export async function storageCall(method,params,storeCall) {
   if (!storageMethods.has(method)) throw new Error('未知的书库操作。');
-  if (method==='storageOpen') return openDirectory(params.kind);
+  if (method==='storageOpen') return openLocalItem(subdirectory(dataDir(),params.kind,true));
   return serialize(async()=>{
     await storeCall('getPrefs'); // Initialize a new or pre-upgrade library first.
     const {directory,locked}=location();

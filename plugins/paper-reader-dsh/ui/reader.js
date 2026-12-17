@@ -23,6 +23,7 @@
     idea:'M9 18h6m-5 3h4M9 15c0-2-4-3-4-7a7 7 0 1 1 14 0c0 4-4 5-4 7z',
     translate:'M3 5h12M9 3v2m4 0c-1 5-4 8-9 10m2-7c1 3 4 5 7 7m1 6 4-11 4 11m-6.5-4h5',
     ask:'M3 4h18v13H9l-6 4zM7 10h1M12 10h1M17 10h.1',
+    lesson:'M3 4h18v16H3zM10 8l6 4-6 4z',
     selectionMore:'M4 12h.1M12 12h.1M20 12h.1',
     copyQuote:'M8 8h12v13H8zM4 16H3V3h12v1',
     clearQuote:'M6 6l12 12M6 18 18 6',
@@ -459,6 +460,7 @@
       if(id) return annotate(selection,id);
     }));
     listen(ui.ask,'click',run(()=>{if (selection) {const value=selection;clearSelection();return callbacks.onAsk?.(value);}}));
+    if(ui.lesson) listen(ui.lesson,'click',run(()=>{if (selection) {const value=selection;clearSelection();return callbacks.onLesson(value);}}));
 
     function guardRead(operation) {
       return loading?.guard ? loading.guard(operation) : operation;

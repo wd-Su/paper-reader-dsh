@@ -33,12 +33,18 @@ def pack(staging):
                 "ui/workspace.js", "ui/library.js", "ui/selection.js", "ui/sidebar.js",
                 "src/shelf-folders.mjs", "ui/folders.js", "ui/folder-dialogs.js", "ui/folders.css", "ui/folder-dialogs.css",
                 "src/storage.mjs", "src/storage-paths.mjs", "src/storage-worker.mjs", "src/storage-markdown.mjs",
-                "ui/storage.css", "ui/storage.js"}
+                "ui/storage.css", "ui/storage.js", "dsh/lesson-model.mjs", "ui/lesson-dialogs.js",
+                "ui/lessons.js", "ui/lessons.css", "src/lessons/service.mjs", "src/lessons/files.mjs",
+                "src/lessons/html.mjs", "src/lessons/settings.mjs", "src/lessons/render.mjs",
+                "src/lessons/render-model.html"}
     if required - names:
         raise RuntimeError(f"Missing plugin files: {required - names}")
     for name in names:
         if (set(name.split("/")) & {"node_modules", "entries", ".dsh", ".env", "wordbook.json",
-                                   "reader-location.json", "exports", "backups"}
+                                   "reader-location.json", "exports", "backups", "lessons.json",
+                                   "lessons-api.key", "explanations", "metadata.json"}
+                or name.startswith("src/lessons/templates/")
+                or name.endswith((".htm", ".html")) and name not in {"ui/index.html", "src/lessons/render-model.html"}
                 or name.endswith((".sqlite3", ".sqlite3-wal", ".sqlite3-shm", ".db", ".log", ".jsonl",
                                   ".reader.json", ".reader.backup", ".pdf", ".tmp"))):
             raise RuntimeError(f"Unexpected data in archive: {name}")

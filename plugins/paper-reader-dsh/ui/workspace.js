@@ -27,6 +27,7 @@
       for(const key of ['theme','focusTheme'])if(Object.hasOwn(themes,workspace[key]))prefs[key]=workspace[key];
       for(const key of ['focus','sidebar'])if(typeof workspace[key]==='boolean')prefs[key]=workspace[key];
       if(Number.isFinite(workspace.width))prefs.width=clamp(workspace.width,260,600);
+      if(Number.isFinite(workspace.lessonWidth))prefs.lessonWidth=clamp(workspace.lessonWidth,300,2400);
       if(Array.isArray(workspace.pins))prefs.pins=[...new Set(workspace.pins.filter(t=>tools.includes(t)))];
       if(!reading)applyDefaults();
     }
@@ -114,9 +115,12 @@
       cycle.innerHTML=themeIcons[theme]+'<span>'+themes[theme]+'</span>';
       for(const choice of get('reader-themes').children)choice.setAttribute('aria-pressed',String(choice.dataset.name===theme));
     }
+    const lessonOpen=()=>!get('lessons-pane').hidden && get('lessons-pane').classList.contains('lesson-viewing');
+    const widthKey=()=>lessonOpen()?'lessonWidth':'width';
     function sideWidth(width){
-      const max=Math.min(600,Math.floor(innerWidth*.5));
-      const value=clamp(Math.round(width??Math.min(370,innerWidth*.29)),260,Math.max(260,max));
+      const lesson=lessonOpen();
+      const max=lesson?Math.min(2400,innerWidth-320):Math.min(600,Math.floor(innerWidth*.5));
+      const value=clamp(Math.round(width??(lesson?innerWidth*.5:Math.min(370,innerWidth*.29))),260,Math.max(260,max));
       get('workspace').style.setProperty('--sidebar-width',value+'px');
       for(const [name,n] of Object.entries({min:260,max:Math.max(260,max),now:value}))grip.setAttribute('aria-value'+name,String(n));
       return value;
@@ -124,7 +128,7 @@
     let drag=null;
     grip.addEventListener('pointerdown',e=>{
       if(e.button!==0)return;
-      drag={x:e.clientX,width:sidebar.offsetWidth,original:prefs.width};
+      drag={x:e.clientX,width:sidebar.offsetWidth,original:prefs[widthKey()]};
       grip.setPointerCapture(e.pointerId);document.body.classList.add('sizing-notes');
     });
     grip.addEventListener('pointermove',e=>{
@@ -133,21 +137,23 @@
     grip.addEventListener('pointercancel',()=>{if(drag)sideWidth(drag.original);drag=null});
     grip.addEventListener('lostpointercapture',()=>{
       document.body.classList.remove('sizing-notes');
-      if(drag){prefs.width=sidebar.offsetWidth;drag=null;save()}
+      if(drag){prefs[widthKey()]=sidebar.offsetWidth;drag=null;save()}
     });
-    grip.addEventListener('dblclick',()=>{prefs.width=null;sideWidth(null);save()});
+    grip.addEventListener('dblclick',()=>{prefs[widthKey()]=null;sideWidth(null);save()});
     grip.addEventListener('keydown',e=>{
       if(!['ArrowLeft','ArrowRight','Home','End'].includes(e.key))return;
       e.preventDefault();
-      const target={Home:260,End:600,ArrowLeft:sidebar.offsetWidth+16,ArrowRight:sidebar.offsetWidth-16};
-      prefs.width=sideWidth(target[e.key]);save();
+      const target={Home:260,End:2400,ArrowLeft:sidebar.offsetWidth+16,ArrowRight:sidebar.offsetWidth-16};
+      prefs[widthKey()]=sideWidth(target[e.key]);save();
     });
     compact.addEventListener('change',()=>{
       layout.sidebar=!compact.matches&&layout.mode==='normal'&&layout.toolbar&&prefs.sidebar;update();
     });
-    window.addEventListener('resize',()=>{close();placeBackButton();sideWidth(prefs.width);activeTools?.arrange()});
+    const resize=()=>{sideWidth(prefs[widthKey()]);activeTools?.arrange()};
+    window.addEventListener('paper-reader:lesson-layout',resize);
+    window.addEventListener('resize',()=>{close();placeBackButton();resize()});
     function paint(){
-      paintTheme();sideWidth(prefs.width);
+      paintTheme();sideWidth(prefs[widthKey()]);
       const focus=!layout.toolbar, toggle=get('toggle-tools');
       toggle.setAttribute('aria-pressed',String(focus));
       toggle.title=focus?'退出专注阅读':'专注阅读';

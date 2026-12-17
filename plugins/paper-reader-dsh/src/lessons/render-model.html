@@ -1,0 +1,366 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>从词向量到自注意力输出</title>
+<style>
+:root{font:14px/1.6 "Segoe UI","Microsoft YaHei",sans-serif;color-scheme:light dark;
+--bg:#f5f6fa;--face:#fff;--ink:#20243b;--dim:#61687d;--line:#e2e5ef;--accent:#5947ba;
+--soft:#eeecfc;--teal:#08746c;--mint:#d7f3ed;--bar:#5dbcae}
+@media(prefers-color-scheme:dark){:root{--bg:#171920;--face:#222531;--ink:#eeedf8;--dim:#b3b9ce;
+--line:#383d50;--accent:#c2afff;--soft:#393357;--teal:#83e0d1;--mint:#1f4846;--bar:#368f83}}
+*{box-sizing:border-box}
+body{background:var(--bg);color:var(--ink);margin:0;padding:clamp(12px,3.6vw,48px)}
+main{margin:auto;max-width:1160px}
+h1,h2,p,figure{margin:0}
+h1{letter-spacing:-.025em;line-height:1.35;font-size:clamp(22px,3vw,34px);margin:8px 0}
+h2{font-size:16px}
+p{color:var(--dim)}
+button,select{background:var(--face);color:inherit;border:1px solid var(--line);font:inherit;
+border-radius:7px;padding:5px 10px;cursor:pointer}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+button:enabled:hover{border-color:var(--accent)}
+button:disabled{opacity:.38;cursor:default}
+.flex{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.spread{justify-content:space-between}
+.label{font-size:12px;font-weight:600;letter-spacing:.07em;color:var(--accent)}
+.label:before{content:"";display:inline-block;margin-right:8px;height:10px;width:10px;border-radius:3px;
+background:var(--accent);box-shadow:4px 3px 0 var(--bar);transform:translateY(-1px)}
+.tag,#shape{background:var(--soft);color:var(--accent);border-radius:6px;padding:3px 8px;font-size:12px}
+header{max-width:760px;margin-bottom:18px}
+.panes{display:grid;grid-template-columns:minmax(0,1.35fr) minmax(0,1fr);gap:18px;align-items:start}
+article,aside{display:grid;min-width:0;gap:14px}
+.card{background:var(--face);border:1px solid var(--line);border-radius:14px;min-width:0;
+padding:clamp(14px,2vw,22px);box-shadow:0 2px 4px #14152c03}
+nav{display:flex;padding:4px;gap:3px;border-radius:10px;background:var(--bg);margin-bottom:12px}
+nav button{flex:1;padding:6px 1px;color:var(--dim);border-color:transparent;background:none;font-size:13px}
+nav small{margin-right:5px;font:12px Consolas,monospace}
+nav [aria-current=true]{background:var(--face);font-weight:bold;color:var(--accent);box-shadow:0 2px 6px #1a194919}
+#play{background:var(--accent);color:var(--face);border:0;padding-inline:14px}
+.controls button,.controls select{font-size:13px;min-height:33px;min-width:32px}
+#prev,#next{font-size:20px;padding:0 4px;line-height:1}
+#count{margin-left:auto;color:var(--dim);font:13px Consolas,monospace}
+.rule{border:0;border-top:1px solid var(--line);margin:15px 0}
+#formula,code,#shape,.numbers{font:14px/1.5 Consolas,"Microsoft YaHei",monospace}
+#formula{color:var(--accent);margin:5px 0 12px}
+#explain{margin:4px 0 12px}
+#shape{white-space:nowrap}
+#matrix{display:grid;gap:5px;margin-block:12px 6px;font-size:13px;text-align:center;align-items:stretch}
+#matrix span{color:var(--dim);font-weight:500}
+#matrix button{padding:6px 0;min-width:0;border-color:transparent;font-size:inherit}
+#matrix .row{font-weight:600}
+#matrix .row[aria-pressed=true]{background:var(--soft);color:var(--accent)}
+#matrix .cell{font-family:Consolas,monospace;border-radius:5px;
+background:color-mix(in srgb,var(--bar) var(--strength),var(--bg))}
+#matrix .cell[aria-pressed=true]{border-color:var(--teal);box-shadow:0 0 0 1px var(--teal);font-weight:bold}
+#matrix :enabled:hover{border-color:var(--teal)}
+.hint{font-size:12px;color:var(--dim)}
+#detail{margin-top:12px;border-radius:9px;background:var(--bg);padding:12px 14px;overflow-wrap:anywhere}
+#detail b{color:var(--teal)}
+#detail .numbers{margin-top:4px}
+#weights{margin:10px 0 5px}
+#weights button{display:grid;grid-template-columns:3em 1fr 4em;align-items:center;width:100%;
+gap:6px;padding:3px 5px;text-align:right;font-size:13px;border-color:transparent}
+#weights button[aria-pressed=true]{background:var(--soft);color:var(--accent);font-weight:600}
+.track{display:block;background:var(--bg);height:10px;border-radius:3px;overflow:hidden}
+.track i{display:block;background:var(--bar);height:100%;border-radius:3px;transform-origin:left}
+#weights button[aria-pressed=true] i{background:var(--accent)}
+@media(prefers-reduced-motion:no-preference){
+.cell{animation:rise .32s ease-out both;animation-delay:var(--delay)}
+.track i{animation:grow .45s ease-out}
+@keyframes rise{from{opacity:0;transform:translateY(5px)}}
+@keyframes grow{from{transform:scaleX(0)}}}
+.fields{display:flex;gap:10px;align-items:end;margin:12px 0}
+.fields label{font-size:12px;color:var(--dim);flex:1}
+.fields select{width:100%;margin-top:3px;font-size:14px;color:var(--ink)}
+#reset{border:0;padding:2px;color:var(--accent);font-size:13px}
+details{margin-top:14px;border-top:1px solid var(--line);padding-top:12px}
+summary{cursor:pointer;color:var(--accent);font-size:13px}
+blockquote{font-size:13px;margin:8px 0 0;border-left:2px solid var(--bar);padding-left:10px}
+.dark{background:#1d2031;color:#f2f3fc;padding:0;overflow:hidden;border-color:#252941}
+.dark .flex{padding:12px 16px;border-bottom:1px solid #373d54}
+.dark h2{font-size:14px}
+#copy{color:#efeefe;background:#30344a;border-color:#444b65;font-size:12px}
+#code{font:13px/1.7 Consolas,"Courier New",monospace;color:#d8defa;padding:12px 0}
+#code div{padding:0 12px 0 40px;position:relative;white-space:pre-wrap;overflow-wrap:anywhere;cursor:pointer}
+#code div:hover{background:#313a56}
+#code-hint{color:#bac1d5;font-size:12px;padding:9px 16px 0}
+#code div:before{content:attr(data-line);position:absolute;left:2px;color:#929ab1;width:25px;text-align:right}
+#code .active{background:#474168;color:white;border-left:3px solid #b3a3ff;padding-left:37px}
+#code .active:before{left:-1px;color:#c9c0ff}
+#code em{color:#7fd9bf;font-style:normal}
+#code strong{color:#cfb9ff}
+#output{border-top:1px solid #373d54;padding:12px 16px;color:#89dfcb;font:13px/1.6 Consolas,monospace;white-space:pre-wrap;overflow-wrap:anywhere}
+#mapping{margin-top:12px;display:grid;gap:4px}
+#mapping button{display:flex;align-items:center;justify-content:space-between;border:none;padding:6px 9px;text-align:left}
+#mapping button[aria-current=true],#mapping button:hover{background:var(--soft);color:var(--accent)}
+@media(max-width:880px){.panes{grid-template-columns:1fr;gap:14px}main{max-width:640px}}
+@media(max-width:480px){nav small{display:none}#matrix{gap:3px;font-size:12px}
+.controls{gap:5px}.controls button,.controls select{padding-inline:7px}#code{font-size:12px}}
+@media(max-width:350px){body{padding:8px}.card:not(.dark){padding:10px}#matrix{font-size:11px}}
+@media print{body{background:white;padding:0}.controls,#reset,#copy{display:none}.card{break-inside:avoid}.panes{display:block}}
+</style>
+</head>
+<body>
+<main>
+<header>
+  <span class="label">模型复现</span>　<span class="tag">教学示例 · 虚构材料</span>
+  <h1>从词向量到自注意力输出</h1>
+  <p>「追」能从「小猫」和「毛球」各得到多少信息？改变向量维度和温度，观察每个词如何参与加权。</p>
+</header>
+<div class="panes">
+<article>
+<section class="card" aria-label="逐步演示">
+  <nav id="steps" aria-label="计算步骤"></nav>
+  <div class="controls flex">
+    <button id="prev" aria-label="上一步">‹</button><button id="play">▶ 播放</button>
+    <button id="next" aria-label="下一步">›</button>
+    <select id="speed" aria-label="播放速度"><option value=".5">0.5 倍</option><option value="1" selected>1 倍</option><option value="2">2 倍</option></select>
+    <span id="count"></span>
+  </div>
+  <hr class="rule">
+  <div class="flex spread"><h2 id="name" aria-live="polite"></h2><code id="shape"></code></div>
+  <div id="formula"></div><p id="explain"></p>
+  <figure>
+    <div id="matrix" aria-label="当前步骤的数据矩阵"></div>
+    <figcaption class="hint">点选单元格可展开计算。色块越浓，数值在当前矩阵中越大。</figcaption>
+  </figure>
+  <div id="detail" aria-live="polite"></div>
+  <details open>
+    <summary>对照教学原文 · 第 2 页</summary>
+    <blockquote id="source"></blockquote>
+  </details>
+</section>
+<section class="card">
+  <h2 id="weight-title"></h2>
+  <div id="weights"></div>
+  <p id="insight" class="hint"></p>
+</section>
+</article>
+<aside>
+<section class="card">
+  <div class="flex spread"><h2>输入与参数</h2><button id="reset">重置</button></div>
+  <div class="fields">
+    <label>词数 T<select id="tokens"><option>3</option><option>4</option><option>5</option></select></label>
+    <label>维度 D<select id="dimensions"><option>2</option><option>3</option><option>4</option></select></label>
+    <label>温度 τ<select id="tau"><option>0.25</option><option>0.5</option><option selected>1</option><option>2</option></select></label>
+  </div>
+  <p class="hint">样本数 B 固定为 1。向量为手工设定的演示数据。温度越低，较高得分的词越占优势。</p>
+  <div id="mapping" aria-label="张量形状与步骤"></div>
+  <details>
+    <summary>读懂张量的三个维度</summary>
+    <p>所有张量均使用 float32。X 和 Y 的形状为 [B, T, D]，三个轴依次表示样本、词和向量分量。S 和 A 的末轴改为被关注的词，形状为 [B, T, T]。</p>
+    <p>例如 A[0, 1, 2] 是第一个样本中，第二个词分给第三个词的权重。代码中的下标从 0 开始。</p>
+  </details>
+</section>
+<section class="dark card">
+  <div class="flex spread"><h2>最小实现 · PyTorch</h2><button id="copy">复制代码</button></div>
+  <p id="code-hint">点击代码行，回看对应的计算步骤。</p>
+  <div id="code"></div>
+  <div id="output"></div>
+</section>
+</aside>
+</div>
+</main>
+<script>
+'use strict';
+const $=id=>document.getElementById(id);
+const words={
+  小猫:[.9,.2,.6,.1], 正在:[.3,.5,.2,.2], 追:[.2,.9,.7,.8],
+  红色:[.8,.1,.2,.9], 毛球:[.4,.8,.1,.6]
+};
+const sequences=[['小猫','追','毛球'],['小猫','正在','追','毛球'],Object.keys(words)];
+const stages=[
+  ['输入','输入向量','Q = K = V = X',
+   '将每个词表示为一行。演示中省略学习得到的投影，直接复用同一个输入。下方只显示批次中的第一个样本。',
+   'For this toy example, each token has D features. The query, key and value projections are all identities.'],
+  ['打分','每对词的相似度','S = QKᵀ / (√D × τ)',
+   '行是提出查询的词，列是被比较的词。把两个向量按维相乘后求和，再除以缩放系数。点积会受向量长度影响。',
+   'We scale each query–key dot product by dividing it by the product of the square root of D and the temperature.'],
+  ['权重','归一化权重','A = softmax(S, dim = −1)',
+   '同一行中的词相互竞争。对每个得分取指数，再除以整行的指数之和。各行独立计算，权重相加为 1。',
+   'A row-wise softmax turns the scores into a probability distribution over all input positions.'],
+  ['输出','混合后的向量','Y = A × V',
+   '每行使用自己的一组权重，逐维混合所有词的值向量。输出与输入形状相同，每个位置都已经包含其他位置的信息。',
+   'Each output vector is a weighted sum of all value vectors using the probabilities for that query.']
+];
+let step=0,query='追',key='毛球',axis=0,timer,sourceCode;
+const fmt=n=>n.toFixed(3);
+const sum=list=>list.reduce((a,b)=>a+b,0);
+function softmax(row){
+  const max=Math.max(...row);
+  const scores=row.map(n=>Math.exp(n-max)), total=sum(scores);
+  return scores.map(n=>n/total);
+}
+function button(container,label,click,active,cls='',attr='aria-pressed'){
+  const btn=document.createElement('button');
+  btn.textContent=label;
+  btn.className=cls;
+  btn.setAttribute(attr,String(active));
+  btn.onclick=click;
+  container.append(btn);
+  return btn;
+}
+function clear(id){
+  $(id).replaceChildren();
+  return $(id);
+}
+function text(parent,tag,value,cls=''){
+  const item=document.createElement(tag);
+  item.textContent=value;
+  item.className=cls;
+  parent.append(item);
+  return item;
+}
+function update(){
+  const t=+$('tokens').value,d=+$('dimensions').value,tau=+$('tau').value;
+  const tokens=sequences[t-3];
+  if(!tokens.includes(query))query='追';
+  if(!tokens.includes(key))key='毛球';
+  if(axis>=d)axis=0;
+  const q=tokens.indexOf(query),k=tokens.indexOf(key);
+  const x=tokens.map(w=>words[w].slice(0,d));
+  const s=x.map(row=>x.map(col=>sum(row.map((n,i)=>n*col[i]))/(Math.sqrt(d)*tau)));
+  const a=s.map(softmax);
+  const y=a.map(weights=>x[0].map((_,i)=>sum(x.map((row,j)=>weights[j]*row[i]))));
+  const data=[x,s,a,y], matrix=data[step], pair=step===1||step===2;
+  const shape=i=>'[1, '+t+', '+data[i][0].length+']';
+  const cols=pair?tokens:x[0].map((_,i)=>'d'+(i+1));
+  const [_,title,formula,explain,quote]=stages[step];
+  $('count').textContent=(step+1)+' / '+stages.length;
+  $('prev').disabled=step===0;
+  $('next').disabled=step===3;
+  $('name').textContent=title;
+  $('formula').textContent=formula;
+  $('shape').textContent=shape(step);
+  $('explain').textContent=explain;
+  $('source').textContent=quote;
+  const nav=clear('steps'),mapping=clear('mapping');
+  stages.forEach(([label],i)=>{
+    const item=button(nav,'',()=>select(i),i===step,'','aria-current');
+    text(item,'small','0'+(i+1));
+    item.append(label);
+    const row=button(mapping,['X · 输入','S · 得分','A · 权重','Y · 输出'][i],()=>select(i),i===step,'','aria-current');
+    text(row,'code',shape(i));
+  });
+  const grid=clear('matrix');
+  grid.style.gridTemplateColumns='3.1em repeat('+cols.length+',minmax(0,1fr))';
+  text(grid,'span',['X','S','A','Y'][step]);
+  cols.forEach(c=>text(grid,'span',c));
+  const max=Math.max(...matrix.flat());
+  matrix.forEach((row,i)=>{
+    button(grid,tokens[i],()=>{query=tokens[i];select(step)},i===q,'row');
+    row.forEach((n,j)=>{
+      const cell=button(grid,n.toFixed(2),()=>{
+        query=tokens[i];
+        if(pair)key=tokens[j];else axis=j;
+        select(step);
+      },i===q&&j===(pair?k:axis),'cell');
+      cell.title=tokens[i]+' · '+cols[j]+' ≈ '+fmt(n);
+      cell.setAttribute('aria-label',cell.title);
+      cell.style.setProperty('--strength',Math.round(n/max*54+4)+'%');
+      cell.style.setProperty('--delay',i*44+j*24+'ms');
+    });
+  });
+  const detail=clear('detail');
+  text(detail,'b',query+(pair?' → '+key:' · d'+(axis+1)));
+  const products=(u,v)=>u.map((n,i)=>fmt(n)+' × '+v[i]).join(' + ');
+  const calculation=[
+    'X[0, '+q+', '+axis+'] = '+x[q][axis]+'，即第 '+(q+1)+' 个词的第 '+(axis+1)+' 维。',
+    '('+products(x[q],x[k])+') / (√'+d+' × '+tau+') ≈ '+fmt(s[q][k]),
+    'exp('+fmt(s[q][k])+') / ('+s[q].map(n=>'exp('+fmt(n)+')').join(' + ')+') ≈ '+fmt(a[q][k]),
+    products(a[q],x.map(row=>row[axis]))+' ≈ '+fmt(y[q][axis])
+  ];
+  text(detail,'div',calculation[step],'numbers');
+  $('weight-title').textContent='「'+query+'」如何分配注意力？';
+  const chart=clear('weights');
+  a[q].forEach((n,j)=>{
+    const row=button(chart,tokens[j],()=>{key=tokens[j];select(2)},j===k);
+    const track=text(row,'span','','track');
+    text(track,'i','').style.width=n*100+'%';
+    text(row,'span',(n*100).toFixed(1)+'%');
+  });
+  const best=a[q].indexOf(Math.max(...a[q]));
+  $('insight').textContent='当前权重最高的是「'+tokens[best]+'」。点击条形可核对对应的 softmax 计算。';
+  const groups=[
+    ['import math, torch','','# '+tokens.join('  '),'x = torch.tensor([',
+     ...x.map(row=>'    ['+row.join(', ')+'],'),'], dtype=torch.float32).unsqueeze(0)','q = k = v = x'],
+    ['tau = '+tau,'d = q.shape[-1]','s = q @ k.transpose(-2, -1)','s = s / (math.sqrt(d) * tau)'],
+    ['a = torch.softmax(s, dim=-1)'],
+    ['y = a @ v','print(list(y.shape))','print(y[0, '+q+'])  # '+query]
+  ];
+  const lines=clear('code');
+  sourceCode=groups.flat().join('\n');
+  let number=0;
+  groups.forEach((group,i)=>group.forEach(line=>{
+    const div=text(lines,'div','',i===step?'active':'');
+    div.dataset.line=++number;
+    div.onclick=()=>{
+      select(i);
+      $('steps').scrollIntoView({block:'nearest'});
+    };
+    const parts=line.split(/(#.*|\b(?:import|torch|math|softmax|print|tensor|transpose|unsqueeze)\b)/);
+    for(const [j,value] of parts.entries()){
+      if(j%2)text(div,value.startsWith('#')?'em':'strong',value);
+      else div.append(value||(!line?' ':''));
+    }
+  }));
+  $('output').textContent='预计输出 · '+shape(3)+'\n'+query+' ≈ ['+y[q].map(fmt).join(', ')+']';
+}
+function stop(){
+  clearInterval(timer);
+  timer=null;
+  $('play').textContent='▶ 播放';
+}
+function select(i){
+  stop();
+  step=Math.max(0,Math.min(3,i));
+  update();
+}
+function start(){
+  stop();
+  if(step===3)select(0);
+  $('play').textContent='Ⅱ 暂停';
+  timer=setInterval(()=>{
+    if(++step===3)stop();
+    update();
+  },3800/+$('speed').value);
+}
+$('play').onclick=()=>timer?stop():start();
+$('speed').onchange=()=>{if(timer)start()};
+$('next').onclick=()=>select(step+1);
+$('prev').onclick=()=>select(step-1);
+for(const id of ['tokens','dimensions','tau'])$(id).onchange=()=>select(step);
+$('reset').onclick=()=>{
+  $('tokens').value='3';
+  $('dimensions').value='2';
+  $('tau').value='1';
+  query='追';key='毛球';axis=0;
+  select(0);
+};
+$('copy').onclick=async()=>{
+  try{
+    await navigator.clipboard.writeText(sourceCode);
+    $('copy').textContent='已复制';
+  }catch{
+    const box=document.createElement('textarea');
+    box.value=sourceCode;
+    $('code').after(box);
+    box.select();
+    let copied=false;
+    try{copied=document.execCommand('copy');}catch{}
+    if(copied){
+      box.remove();
+      $('copy').textContent='已复制';
+    }else{
+      box.onblur=()=>box.remove();
+      $('copy').textContent='请按 Ctrl+C';
+    }
+  }
+  setTimeout(()=>$('copy').textContent='复制代码',2000);
+};
+update();
+</script>
+</body>
+</html>

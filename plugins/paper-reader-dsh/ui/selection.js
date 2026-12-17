@@ -2,7 +2,7 @@
 // coordinates cross the frame boundary, never DOM ranges or stored anchors.
 (() => {
   'use strict';
-  const defaults=['markChoice','translate','ask'];
+  const defaults=['markChoice','translate','ask','lesson'];
   const actions=[...defaults,'copyQuote','evidence','question','idea'];
   let sequence=0;
 
@@ -15,7 +15,8 @@
         '<div class="pr-selection-items" data-r="selectionItems">'+
           button('markChoice','按当前样式添加批注','高亮','evidence')+
           (callbacks.onTranslate?button('translate','翻译','翻译'):'')+
-          button('ask','向 AI 提问所选文字','问 AI')+button('copyQuote','复制原文','复制')+
+          button('ask','向 AI 提问所选文字','问 AI')+
+          (callbacks.onLesson?button('lesson','为选文生成可视化讲解','讲解'):'')+button('copyQuote','复制原文','复制')+
           button('evidence','将选文标记为证据','证据')+button('question','将选文标记为疑问','疑问')+button('idea','记下选文引发的想法','想法')+
         '</div>'+
         '<div class="pr-selection-options">'+
