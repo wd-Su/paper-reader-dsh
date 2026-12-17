@@ -2,9 +2,6 @@
 import json
 import os
 import runpy
-import tempfile
-import threading
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 import pymupdf
@@ -12,17 +9,18 @@ from playwright.sync_api import expect
 
 
 EXAMPLE = (Path(__file__).parents[1] / 'src/lessons/render-model.html').read_text('utf8')
+native = runpy.run_path(str(Path(__file__).with_name('native-lesson-agent.py')))
 FIRST = 'For this toy example, each token has D features.'
 SECOND = 'The query, key and value projections are all identities.'
 CHANGE = '把画面改为一个可以点击的计数器'
 
 
-class Model(BaseHTTPRequestHandler):
-    def log_message(self, *_):
-        pass
-
+class Model(native['LocalAgent']):
     def do_POST(self):
-        prompt = json.loads(self.rfile.read(int(self.headers['Content-Length'])))['messages'][-1]['content']
+        req = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
+        prompt = '\n'.join(p.get('text', '') for msg in req['messages'] for p in msg['content'] if isinstance(p, dict))
+        if not req.get('tools') or '用可调参数演示' not in prompt and CHANGE not in prompt:
+            return self.stream(req, 'Self-attention')
         self.server.prompts.append(prompt)
         if CHANGE in prompt:
             html = """<!DOCTYPE html><html><head><title>Another design</title></head><body>
@@ -31,10 +29,7 @@ class Model(BaseHTTPRequestHandler):
         else:
             self.server.release.wait(18)
             html = EXAMPLE.replace('</header>', '<button data-paper-page="2">查看原文 · 第 2 页</button></header>')
-        self.send_response(200)
-        self.send_header('Content-Type', 'application/json')
-        self.end_headers()
-        self.wfile.write(json.dumps({'choices': [{'message': {'content': html}}]}).encode())
+        self.stream(req, html)
 
 
 def example_pdf():
@@ -67,7 +62,9 @@ def example_pdf():
         return pdf.tobytes()
 
 
-def exercise(page, server, target):
+def exercise(page, server, directory, workspace):
+    server.prompts = []
+    target = directory / 'HTML 讲解'
     page.set_default_timeout(13000)
     page.set_viewport_size({'width': 1580, 'height': 1000})
     page.get_by_role('button', name='论文阅读', exact=True).click()
@@ -80,11 +77,15 @@ def exercise(page, server, target):
     reader.locator('#lesson-launch').click()
     reader.locator('#lesson-configure').click()
     reader.locator('#lesson-root').fill(str(target))
-    reader.locator('#lesson-mode').select_option('api')
-    reader.locator('#lesson-base-url').fill('http://127.0.0.1:'+str(server.server_port)+'/v1')
-    reader.locator('#lesson-api-model').fill('demo')
+    reader.locator('#lesson-workspace-dir').fill(str(workspace))
+    reader.locator('#lesson-permission-mode').select_option('read-only')
+    reader.locator('#lesson-thinking').select_option('high')
+    if shot := os.environ.get('PAPER_LESSON_SETTINGS_SHOT'):
+        page.screenshot(path=shot, animations='disabled')
     reader.locator('#lesson-save-settings').click()
     expect(reader.locator('#lesson-question')).to_be_visible()
+    prefs = reader.locator('body').evaluate('async el => (await el.ownerDocument.defaultView.paperReader.call("lessonInfo",{docId:(await el.ownerDocument.defaultView.paperReader.call("list"))[0].id})).settings')
+    assert prefs['thinking'] == 'high' and prefs['permissionMode'] == 'read-only' and prefs['workspaceDir'] == str(workspace)
     reader.locator('#close-dialog').click()
     text.evaluate("""el=>{
         const n=Array.from(el.querySelectorAll('span')).find(x=>x.textContent.includes('toy example'));
@@ -171,12 +172,4 @@ def exercise(page, server, target):
 
 
 if __name__ == '__main__':
-    run = runpy.run_path(str(Path(__file__).with_name('native-startup.py')))['run']
-    with tempfile.TemporaryDirectory(prefix='reader-html-') as tmp, ThreadingHTTPServer(('127.0.0.1', 0), Model) as server:
-        server.prompts, server.release = [], threading.Event()
-        threading.Thread(target=server.serve_forever, daemon=True).start()
-        try:
-            run(Path(tmp), lambda page: exercise(page, server, Path(tmp) / 'HTML 讲解'))
-        finally:
-            server.release.set()
-            server.shutdown()
+    native['run_with_agent'](exercise, Model)

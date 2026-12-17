@@ -14,6 +14,7 @@ archive = folder / f"paper-reader-dsh-{version}-win32-x64.zip"
 desktop = runpy.run_path(str(plugin / "test" / "native-startup.py"))
 reader = runpy.run_path(str(plugin / "test" / "native-reader-layout.py"))
 links = runpy.run_path(str(plugin / "test" / "native-note-links.py"))
+lessons = runpy.run_path(str(plugin / "test" / "native-lesson-agent.py"))
 
 
 if __name__ == "__main__":
@@ -35,4 +36,5 @@ if __name__ == "__main__":
                     assert (package / asset.relative_to(plugin)).read_bytes() == asset.read_bytes(), asset
         desktop["run"](path / "qa", reader["exercise"], extra_bundles={"paper-reader-dsh": package})
         desktop["run"](path / "notes", links["exercise"], extra_bundles={"paper-reader-dsh": package})
+        lessons["run_with_agent"](lessons["exercise"], bundle=package)
     print("Release checksums, packaged source, native desktop and PDF verified.", archive.name)

@@ -36,7 +36,7 @@ def pack(staging):
                 "ui/storage.css", "ui/storage.js", "dsh/lesson-model.mjs", "ui/lesson-dialogs.js",
                 "ui/lessons.js", "ui/lessons.css", "src/lessons/service.mjs", "src/lessons/files.mjs",
                 "src/lessons/html.mjs", "src/lessons/settings.mjs", "src/lessons/render.mjs",
-                "src/lessons/render-model.html"}
+                "src/lessons/render-model.html", "dsh/lesson-agent.mjs", "dsh/lesson-consent.mjs"}
     if required - names:
         raise RuntimeError(f"Missing plugin files: {required - names}")
     for name in names:

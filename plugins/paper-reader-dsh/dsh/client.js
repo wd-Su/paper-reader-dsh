@@ -8,10 +8,10 @@ window.__ModuleLoader__.load({
     const React = require('react');
     const h = React.createElement;
     const panelId = 'paper-reader';
-    const modelMethods = new Set(['preview', 'ask', 'imageModels','lessonModels','lessonStart','lessonTest','lessonRetry']);
+    const modelMethods = new Set(['preview', 'ask', 'imageModels','lessonModels','lessonEfforts','lessonStart','lessonTest','lessonRetry']);
     const allowedMethods = new Set([
       'lessonInfo','lessonSettings','lessonTemplate','lessonSaveTemplate','lessonDeleteTemplate',
-      'lessonJobs','lessonCancel','lessonRead','lessonOpen','lessonEdit',
+      'lessonJobs','lessonCancel','lessonAnswer','lessonRead','lessonOpen','lessonEdit',
       'storageInfo','storageSettings','storageBackup','storageExport','storageMigrate','storageOpen',
       'list', 'get', 'readFile', 'importFile', 'beginImport', 'importChunk', 'finishImport', 'abortImport', 'progress',
       'listFolders','createFolder','moveFolder','removeFolder','moveDocuments',
@@ -28,7 +28,7 @@ window.__ModuleLoader__.load({
       const session = Object.values(byId).find(row => row.retainedBy.mainView > 0);
       if (!session || !ctx.sessions.binding(session.id)) return undefined;
       const selected = ctx.modelDirectories.directoryFor(session.id).store.getSnapshot().current;
-      return selected ? { provider: selected.provider, model: selected.model } : undefined;
+      return selected ? { provider: selected.provider, model: selected.model, reasoningEffort:selected.reasoningEffort } : undefined;
     }
 
     const paperId = /^[a-f0-9]{64}$/;

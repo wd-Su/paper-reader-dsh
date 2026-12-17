@@ -2,6 +2,7 @@
   'use strict';
   const date=value=>new Date(value).toLocaleString('zh-CN',{month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit'});
   const busy=task=>task.state==='queued' || task.state==='running';
+  const waiting=task=>busy(task) && task.requests?.length>0;
   const labels={queued:'等待生成',running:'正在生成',done:'生成完成',failed:'生成失败',cancelled:'已取消'};
   const paths={
     edit:'m15 5 4 4M4 20l5-1L21 7l-4-4L5 15z',back:'m15 6-6 6 6 6',
@@ -17,7 +18,7 @@
   };
   window.createLessons=({$,el,rpc,toast,modal,closeModal,state,goPage,showLessons,openDocument})=>{
     const pane=$('lessons-pane'),notebook=$('reader-notebook'),dialog=$('sheet-modal');
-    let current=null,preview=null,viewId=0,jobs=[],timer,jobTicket=0,taskList;
+    let current=null,preview=null,viewId=0,jobs=[],timer,jobTicket=0,taskList,review;
     const positions=new Map(),home=el('div','lesson-home'),queue=el('div','lesson-queue'),list=el('div','lesson-list');
     const active=()=>current && current.id===state.doc?.id;
     const live=box=>dialog.open && box?.isConnected;
@@ -102,7 +103,7 @@
       window.addEventListener('message',onMessage);
       dialog.addEventListener('close',()=>{
         // Closing a native dialog hides its children but does not stop scripts.
-        if(!dialog.open)dialog.querySelector('.lesson-sheet')?.remove();
+        if(!dialog.open){dialog.querySelector('.lesson-sheet')?.remove();review=taskList=null;}
       });
       window.addEventListener('keydown',e=>{
         if(e.key==='Escape' && pane.classList.contains('lesson-full') && !dialog.open && !pane.hidden) {
@@ -168,8 +169,15 @@
         if(ticket!==jobTicket)return;
         const before=new Set(jobs.filter(busy).map(job=>job.id));
         if(data.length===jobs.length && data.every((t,i)=>t.id===jobs[i].id &&
-          t.state===jobs[i].state && t.stage===jobs[i].stage))return;
+          t.state===jobs[i].state && t.stage===jobs[i].stage &&
+          JSON.stringify(t.activity)===JSON.stringify(jobs[i].activity) &&
+          JSON.stringify(t.requests)===JSON.stringify(jobs[i].requests)))return;
+        const pending=new Set(jobs.flatMap(t=>t.requests?.map(r=>r.id) || []));
         jobs=data;renderTasks();
+        if(live(review?.box) && !review.sending && !hasRequest(review)) {
+          showTasks();
+          feedback('这条请求已结束。');
+        }
         for(const task of data.filter(t=>before.has(t.id) && !busy(t))) {
           if(task.state==='done' && active() && current.id===task.docId)
             readInfo(true).catch(error=>toast(error.message));
@@ -177,6 +185,10 @@
             toast('《'+task.docTitle.slice(0,40)+'》讲解'+labels[task.state]);
             $('toast').append(button(task.state==='done'?'查看':'任务',()=>task.state==='done'?openTask(task):showTasks()));
           }
+        }
+        if(!dialog.open && data.some(t=>waiting(t) && t.requests.some(r=>!pending.has(r.id)))) {
+          toast('讲解智能体正在等待你的回复。');
+          $('toast').append(button('查看请求',showTasks));
         }
       } catch(error) {
         if(live(taskList))feedback(error);
@@ -198,14 +210,78 @@
       if(!item)throw new Error(data.error || '找不到这份讲解，请检查回收站和讲解目录。');
       await view(item);
     }
+    function hasRequest({id,requestId}) {
+      return jobs.some(t=>t.id===id && waiting(t) && t.requests.some(r=>r.id===requestId));
+    }
+    // Keep the review sheet independent of the polled task list. Never
+    // preselect a choice or apply a response to a different request.
+    function reviewRequest(task,request) {
+      const box=el('div','lesson-review-form');
+      const form={box,id:task.id,requestId:request.id,sending:false};
+      if(!hasRequest(form))throw new Error('这条请求已结束，请刷新任务列表。');
+      review=form;
+      box.append(el('strong','',task.docTitle),el('p','meta',task.question));
+      if(request.detail)box.append(el('pre','lesson-request-detail',request.detail));
+      const answers=request.questions.map((q,i)=>{
+        const group=el('fieldset','lesson-question-set');
+        group.append(el('legend','',q.question+(q.multiSelect?'（可多选）':'')));
+        if(q.detail)group.append(el('pre','lesson-request-detail',q.detail));
+        const inputs=(q.options||[]).map(option=>{
+          const label=el('label','lesson-option'),input=el('input'),caption=el('span','',option.label);
+          input.type=q.multiSelect?'checkbox':'radio';input.name='lesson-choice-'+i;input.value=option.label;
+          if(option.description)caption.append(el('small','',option.description));
+          label.append(input,caption);group.append(label);return input;
+        });
+        let custom;
+        if(q.allowCustom) {
+          custom=el('textarea');custom.rows=2;custom.maxLength=8000;custom.placeholder=inputs.length?'或填写其他回复':'填写回复';
+          custom.setAttribute('aria-label',q.question);group.append(custom);
+          if(!q.multiSelect) {
+            custom.oninput=()=>{if(custom.value.trim())for(const input of inputs)input.checked=false;};
+            for(const input of inputs)input.onchange=()=>{custom.value='';};
+          }
+        }
+        box.append(group);
+        return ()=>{
+          const selected=inputs.filter(input=>input.checked).map(input=>input.value);
+          const value=custom?.value.trim();
+          if(!selected.length && !value) {
+            (inputs[0] || custom)?.focus();throw new Error('请先回答第 '+(i+1)+' 个问题。');
+          }
+          return {id:q.id,selected,...(value && {custom:value})};
+        };
+      });
+      const footer=el('div','dialog-actions');
+      const submit=button('提交回复',async()=>{
+        if(!hasRequest(form))throw new Error('这条请求已结束，请返回任务列表。');
+        const payload=answers.map(read=>read());
+        form.sending=true;
+        try {
+          await rpc('lessonAnswer',{id:form.id,requestId:form.requestId,answers:payload});
+          if(live(box))showTasks();
+          else void poll();
+        } finally {form.sending=false;}
+      },'primary small','lesson-answer');
+      footer.append(button('返回任务',showTasks),submit);box.append(footer);
+      sheet(request.title || '回复讲解智能体',box);
+    }
     function jobRow(task,compact=false) {
       const row=el('div','lesson-job'),title=el('strong','',compact?task.question:task.docTitle);
-      const meta=el('div','lesson-row lesson-meta'),text=task.error || task.stage || labels[task.state];
+      const meta=el('div','lesson-row lesson-meta'),text=waiting(task)?'等待回复':task.error || task.stage || labels[task.state];
       const status=el('span',task.state==='failed'?'is-error':'',text);
-      if(busy(task))status.prepend(el('span','lesson-spinner'));
+      if(busy(task) && !waiting(task))status.prepend(el('span','lesson-spinner'));
       row.append(title);
       if(!compact)row.append(el('p','',task.question));
+      if(task.activity?.length) {
+        const log=el('ol','lesson-activity');
+        for(const note of task.activity.slice(compact?-1:-5))log.append(el('li','',note));
+        row.append(log);
+      }
       meta.append(status);
+      if(waiting(task)) {
+        const n=task.requests.length;
+        meta.append(button('处理请求'+(n>1?' ('+n+')':''),()=>reviewRequest(task,task.requests[0]),'primary small lesson-review'));
+      }
       if(busy(task))meta.append(button('取消',async()=>{await rpc('lessonCancel',{id:task.id});await poll();}));
       else if(task.state==='done')meta.append(button('打开',()=>openTask(task)));
       else meta.append(button('重试',async()=>started(await rpc('lessonRetry',{id:task.id}))));
@@ -215,22 +291,27 @@
       queue.replaceChildren(...jobs.filter(t=>busy(t)&&t.docId===current?.id).map(t=>jobRow(t,true)));
     }
     function renderTasks() {
-      const n=jobs.filter(busy).length;
+      const n=jobs.filter(busy).length,awaiting=jobs.filter(waiting).length;
       const resized=headerJobs.hidden===Boolean(n);
       for(const b of [homeJobs,headerJobs]) {
         b.hidden=b===headerJobs?!n:!jobs.length;
-        b.title=n?'讲解任务 · '+n+' 项处理中':'讲解任务';
-        b.replaceChildren(n?el('span','lesson-spinner'):icon('jobs'));
+        b.title=awaiting?'讲解任务 · '+awaiting+' 项等待回复':n?'讲解任务 · '+n+' 项处理中':'讲解任务';
+        b.classList.toggle('lesson-waiting',awaiting>0);
+        b.replaceChildren(awaiting?el('strong','','!'):n?el('span','lesson-spinner'):icon('jobs'));
         if(n)b.append(el('span','',n));
       }
       $('lesson-launch').classList.toggle('lesson-busy',n>0);
-      sidebarJobs.textContent=n?'任务 '+n:'任务';
+      sidebarJobs.textContent=awaiting?'待回复 '+awaiting:n?'任务 '+n:'任务';
+      sidebarJobs.classList.toggle('lesson-waiting',awaiting>0);
       renderQueue();
-      if(live(taskList))taskList.replaceChildren(...(jobs.length?jobs.map(t=>jobRow(t)):[el('p','empty','暂时没有讲解任务。')]));
+      if(live(taskList)) {
+        const ordered=awaiting?[...jobs.filter(waiting),...jobs.filter(t=>!waiting(t))]:jobs;
+        taskList.replaceChildren(...(jobs.length?ordered.map(t=>jobRow(t)):[el('p','empty','暂时没有讲解任务。')]));
+      }
       if(resized)layout();
     }
     function showTasks() {
-      taskList=el('div','lesson-tasks');sheet('讲解任务',taskList);
+      review=null;taskList=el('div','lesson-tasks');sheet('讲解任务',taskList);
       renderTasks();void poll();
     }
     function toggleTrash() {

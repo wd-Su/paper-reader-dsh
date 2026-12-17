@@ -14,7 +14,17 @@
     }
     return [...pages];
   }
-  const route=cfg=>cfg.mode==='api'?'独立 API · '+cfg.apiModel:cfg.mode==='dsh'?cfg.provider+' / '+cfg.model:'跟随 DSH 当前模型';
+  const route=cfg=>cfg.mode==='dsh'?cfg.provider+' / '+cfg.model:'跟随 DSH 当前模型';
+  const permissions=new Map([
+    ['read-only',['只读','可读取允许访问的文件，写入需要审批。讲解由阅读器保存。']],
+    ['workspace-write',['工作区写入','可读取文件并写入工作区和临时目录，扩大权限需要审批。']],
+    ['danger-full-access',['完全访问','智能体可在工作区外读写文件并运行命令，无需逐次审批。']],
+    ['auto',['自动审查','允许自动审查工具操作，部分操作可能不会询问你。']]
+  ]);
+  const permissionName=(id,fallback)=>permissions.get(id)?.[0] || fallback || id;
+  const levels=new Map([['minimal','最低'],['low','低'],['medium','中'],['high','高'],
+    ['xhigh','极高'],['max','最高'],['none','关闭']]);
+  const effortName=(id,name)=>levels.get(id) || name || id;
 
   window.createLessonDialogs=({el,rpc,toast,closeModal,state,sheet,live,feedback,button,icon,
       frameFor,readInfo,started,currentId})=>{
@@ -52,7 +62,7 @@
 
     async function ask(selection,item) {
       const info=await readInfo(true),docId=currentId(),doc=state.doc;
-      if(info.error)return settings(()=>ask(selection,item));
+      if(info.error || info.settings.needsSetup)return settings(()=>ask(selection,item));
       const key=docId+'/'+(item?.id||'new');
       const old=drafts.get(key);
       const selected=selection?.text || selection?.quote;
@@ -96,7 +106,7 @@
           inspect.hidden=t?.id==='none';
           hint.textContent=t?.id==='none'?'由模型按问题自由设计页面。也可以选择「模型复现」等参考。':
             !t?.prompt && !include.input.checked?'该模板只有 HTML，需要勾选才会发送给模型。':
-            '模板仅供参考，模型可自行选择布局和交互。';
+            '模板仅供参考，智能体可自行选择布局和交互。';
         }
         template.onchange=()=>{
           include.input.checked=data.includeHtml=template.value==='model';
@@ -108,13 +118,25 @@
       paintTemplates(info);
       const scope=control('pages','input',data.pages);
       scope.placeholder='默认当前页及相邻页，也可填写 3-5, 8';
-      field(box,'参考页码（选填，最多 8 页）',scope);
+      field(box,'起始参考页（选填，最多 8 页）',scope);
       const model=button('',()=>settings(back),'quiet small','lesson-configure');
       model.prepend(icon('settings'));
       const name=el('span','',route(info.settings));model.append(name);
-      const disclosure=el('p','meta','将发送问题、题名、参考页文字、选文与所选模板内容'+
-        (item?'，以及最新版讲解（v'+item.versions+'）':'')+'到所选模型。生成期间可以继续阅读。');
-      box.append(disclosure);
+      model.title='配置后台智能体';model.setAttribute('aria-label',model.title);
+      const summary=el('div','lesson-agent-summary'),workspace=el('p','meta'),access=el('strong');
+      summary.append(access,workspace);
+      function paintAgent(info) {
+        const cfg=info.settings,mode=cfg.permissionMode || 'read-only';
+        name.textContent=route(cfg);
+        access.textContent='后台智能体 · '+permissionName(mode)+' · 思考'+(cfg.thinking?'等级「'+effortName(cfg.thinking)+'」':'跟随模型');
+        access.classList.toggle('is-danger',mode==='danger-full-access' || mode==='auto');
+        workspace.textContent='工作区　'+(cfg.workspaceDir || '本篇讲解目录');
+        workspace.title=cfg.workspaceDir || info.directory;
+      }
+      paintAgent(info);
+      const disclosure=el('p','meta','DSH 智能体会收到问题、题名、参考页文字、选文和模板'+
+        (item?'，以及最新版讲解（v'+item.versions+'）':'')+'。它可以继续查阅论文，并按权限使用可用工具读取文件、搜索网页。需要你确认时，点「任务」处理。');
+      box.append(summary,disclosure);
       question.oninput=()=>data.question=question.value;
       scope.oninput=()=>data.pages=scope.value;
       const start=button(item?'生成新版本':'后台生成',async()=>{
@@ -132,96 +154,193 @@
       const bar=actions(model,start);bar.classList.add('lesson-submit');
       box.append(bar);
       submitOnEnter(question,start);
-      const heading=item?'继续修改讲解':'新建 AI 讲解';
+      const heading=item?'继续修改讲解':'新建智能体讲解';
       function show(){sheet(heading,box);question.focus({preventScroll:true});}
       async function back(id) {
         if(currentId()!==docId)return;
         const fresh=await readInfo(true);
         if(id){data.template=id;data.includeHtml=false;}
         paintTemplates(fresh);
-        name.textContent=route(fresh.settings);
+        paintAgent(fresh);
         show();
       }
       show();
     }
 
     async function settings(back) {
-      const info=await readInfo(true),saved=info.settings;
-      const box=el('div','lesson-settings');
-      const warning=el('p','lesson-error',info.error),directory=el('p','meta','当前目录　'+info.root);
+      const info=await readInfo(true),saved=info.settings,box=el('div','lesson-settings');
+      const warning=el('p','lesson-error',info.error);
       if(info.error)box.append(warning);
-      const root=control('root','input',saved.root);
-      root.placeholder='留空使用书库下的 explanations 目录';
-      field(box,'讲解根目录',root);
-      box.append(directory,el('p','meta','使用本机绝对路径。切换目录不会移动或删除旧讲解，切回原路径可以继续查看。'));
-      const mode=control('mode','select');
+      const setup=el('p','lesson-context','讲解已改用 DSH 后台智能体，原独立 API 已停用。请确认工作区、权限和 DSH 模型，保存设置后即可继续提问。');
+      if(saved.needsSetup)box.append(setup);
+      const pair=(a,first,b,second)=>{
+        const line=row(el('div'),el('div'));
+        field(line.firstChild,a,first);field(line.lastChild,b,second);box.append(line);
+      };
+      const workspace=control('workspace-dir','input',saved.workspaceDir);
+      workspace.placeholder='留空使用本篇讲解目录';
+      const paths=control('workspace-list','select');
+      paths.hidden=true;paths.setAttribute('aria-label','从 DSH 工作区选择');
+      const label=el('label','field-label','智能体工作区');label.htmlFor=workspace.id;
+      box.append(label,row(workspace,paths),el('p','meta','可以直接填写已有目录的绝对路径。仅用于后续讲解，不会切换当前工作区。'));
+      function listWorkspaces(workspaces) {
+        paths.hidden=!workspaces.length;
+        paths.replaceChildren(new Option('选择工作区',''),new Option('本篇讲解目录','paper'));
+        for(const [i,w] of workspaces.entries()) {
+          const entry=new Option(w.name || w.path,String(i));entry.title=w.path;paths.add(entry);
+        }
+        paths.onchange=()=>{
+          if(paths.value==='paper')workspace.value='';
+          else if(paths.value)workspace.value=workspaces[paths.value].path;
+          else workspace.focus();
+          workspace.title=workspace.value;
+        };
+        workspace.oninput=()=>{
+          const n=workspaces.findIndex(w=>w.path===workspace.value.trim());
+          paths.value=n<0?'':String(n);
+          workspace.title=workspace.value;
+        };
+        workspace.oninput();
+      }
+
+      const permission=control('permission-mode','select'),hint=el('p','meta');
+      const confirm=check('confirm-danger','我确认允许后台智能体使用上述访问权限');
+      confirm.label.classList.add('is-danger');
+      const savedPreset=saved.permissionMode || 'read-only';
+      let presets=[];
+      function showPermission() {
+        const id=permission.value,entry=presets.find(p=>p.value===id);
+        const risk=id==='danger-full-access' || id==='auto' || entry?.sandbox==='danger-full-access';
+        hint.textContent=permissions.get(id)?.[1] || entry?.description ||
+          (entry?entry.sandbox+' · '+entry.approval:'当前权限不可用，请选择 DSH 支持的权限。');
+        hint.classList.toggle('is-danger',risk);
+        confirm.label.hidden=!risk;confirm.input.checked=false;
+      }
+      permission.add(new Option('正在读取 DSH 权限…',savedPreset));
+      permission.disabled=true;permission.onchange=showPermission;confirm.label.hidden=true;
+      field(box,'工具权限',permission);
+      box.append(hint,confirm.label);
+
+      const mode=control('mode','select'),thinking=control('thinking','select');
       mode.add(new Option('跟随 DSH 当前模型','current'));mode.add(new Option('指定 DSH 模型','dsh'));
-      mode.add(new Option('独立 API（OpenAI 兼容）','api'));
-      mode.value=saved.mode;field(box,'生成模型',mode);
-      const note=el('p','meta','使用 DSH 当前会话或默认模型。');
-      const dsh=el('div'),select=control('dsh-model','select'),api=el('div');
-      field(dsh,'可用模型',select);
+      mode.value=saved.mode==='dsh'?'dsh':'current';
+      pair('智能体模型',mode,'思考等级',thinking);
+      const note=el('p','meta','使用 DSH 当前会话或默认模型。'),dsh=el('div');
+      const select=control('dsh-model','select'),effortHint=el('p','meta');
       const provider=control('provider','input',saved.provider),model=control('model','input',saved.model);
       provider.placeholder='提供商 ID';model.placeholder='模型 ID';
       for(const field of [provider,model])field.setAttribute('aria-label',field.placeholder);
-      dsh.append(row(provider,model));
-      let catalog;
-      function listModels() {
-        catalog??=rpc('lessonModels').then(({models,current})=>{
+      field(dsh,'可用模型',select);
+      select.add(new Option('正在加载 DSH 模型…',''));
+      dsh.append(row(provider,model));box.append(note,dsh,effortHint);
+      const chosen=()=>mode.value==='dsh'?{provider:provider.value.trim(),model:model.value.trim()}:{};
+      const savedRoute=()=>mode.value===saved.mode && (mode.value==='current' ||
+        provider.value.trim()===saved.provider && model.value.trim()===saved.model);
+      // Only the selected provider knows its supported reasoning levels. Ignore
+      // older replies after a model switch, including changes made by typing.
+      let revision=0,delay;
+      function loadEfforts(manual=false) {
+        clearTimeout(delay);
+        const version=++revision,args=chosen(),preferred=savedRoute()?saved.thinking:'';
+        thinking.replaceChildren(new Option('跟随模型',''));
+        if(preferred)thinking.add(new Option(effortName(preferred),preferred,true,true));
+        thinking.disabled=true;effortHint.textContent='';
+        dsh.hidden=mode.value!=='dsh';note.hidden=!dsh.hidden;
+        if(!dsh.hidden && !(args.provider && args.model))return;
+        delay=setTimeout(async()=>{
+          try {
+            const {efforts,current}=await rpc('lessonEfforts',args);
+            if(!live(box) || revision!==version)return;
+            const selected=efforts.find(e=>e.id===current);
+            thinking.replaceChildren(new Option(selected?'跟随模型（'+effortName(selected.id,selected.name)+'）':'跟随模型',''));
+            for(const e of efforts) {
+              const option=new Option(effortName(e.id,e.name),e.id);
+              if(e.description)option.title=e.description;
+              thinking.add(option);
+            }
+            if(preferred && efforts.some(e=>e.id===preferred))thinking.value=preferred;
+            else if(preferred)effortHint.textContent='该模型已不支持上次的思考等级，已改为跟随模型。';
+            else if(!efforts.length)effortHint.textContent='当前模型没有可选的思考等级。';
+            thinking.disabled=!efforts.length;
+          } catch {
+            if(!live(box) || revision!==version)return;
+            effortHint.textContent='未能读取思考等级，请检查模型或稍后重试。';
+            thinking.disabled=!preferred;
+          }
+        },manual?400:0);
+      }
+      mode.onchange=()=>loadEfforts();
+      provider.oninput=model.oninput=()=>{select.value='';loadEfforts(true);};
+      const catalogHint=el('p','lesson-error');catalogHint.hidden=true;box.append(catalogHint);
+      async function loadCatalog() {
+        try {
+          const catalog=await rpc('lessonModels');
+          if(!live(box))return;
+          const {models,current,workspaces=[]}=catalog;
+          if(current)note.textContent='当前使用 '+current.provider+' / '+current.model;
+          listWorkspaces(workspaces);
           select.replaceChildren(new Option('手动指定提供商和模型',''));
           for(const [i,t] of models.entries()) {
             select.add(new Option(t.provider+' / '+t.label,String(i)));
             if(t.provider===provider.value && t.model===model.value)select.value=String(i);
           }
-          if(current)note.textContent='当前使用 '+current.provider+' / '+current.model;
           select.onchange=()=>{
             const entry=models[select.value];
-            if(entry){provider.value=entry.provider;model.value=entry.model;}
+            if(entry){provider.value=entry.provider;model.value=entry.model;loadEfforts();}
+            else provider.focus();
           };
-          provider.oninput=model.oninput=()=>select.value='';
-        }).catch(()=>select.replaceChildren(new Option('未能获取列表，请手动填写','')));
+          presets=catalog.permissions || [];
+          if(!presets.length)throw new Error();
+          permission.replaceChildren(...presets.map(p=>new Option(permissionName(p.value,p.name),p.value)));
+          if(!presets.some(p=>p.value===savedPreset))permission.add(new Option('原权限不可用，请重新选择',savedPreset));
+          permission.value=savedPreset;permission.disabled=false;showPermission();
+          save.disabled=testButton.disabled=false;
+        } catch {
+          if(!live(box))return;
+          select.replaceChildren(new Option('未能获取列表，请手动填写',''));
+          permission.replaceChildren(new Option('DSH 权限暂不可用',''));
+          catalogHint.hidden=false;catalogHint.textContent='未取得 DSH 的权限列表，请检查智能体服务。';
+          catalogHint.append(button('重新加载',async()=>{
+            catalogHint.hidden=true;paths.replaceChildren();await loadCatalog();
+          }));
+        }
       }
-      const baseURL=control('base-url','input',saved.baseURL),key=control('key'),apiModel=control('api-model','input',saved.apiModel);
-      baseURL.placeholder='https://example.com/v1';key.type='password';key.autocomplete='new-password';
-      key.placeholder=saved.hasKey?'留空保留现有密钥':'可选，本机模型可留空';
-      field(api,'Base URL',baseURL);field(api,'模型名称',apiModel);field(api,'API Key',key);
-      const clear=check('clear-key','移除已保存的密钥');clear.label.hidden=!saved.hasKey;
-      clear.input.onchange=()=>{key.disabled=clear.input.checked;if(key.disabled)key.value='';};
-      api.append(clear.label,el('p','meta','密钥以明文保存在本机限制访问权限的独立文件中。更换地址会清除旧密钥。仅支持 HTTPS 或本机 HTTP。'));
-      function change() {
-        dsh.hidden=mode.value!=='dsh';api.hidden=mode.value!=='api';note.hidden=mode.value!=='current';
-        if(!dsh.hidden)listModels();
-      }
-      mode.onchange=change;change();box.append(note,dsh,api);
+      const root=control('root','input',saved.root),directory=el('p','meta','当前目录　'+info.root);
+      root.placeholder='留空使用书库下的 explanations 目录';
+      field(box,'讲解根目录',root);
+      box.append(directory,el('p','meta','讲解按文献分别保存。切换根目录不会移动旧文件，切回原路径可以继续查看。'));
       const tokens=control('tokens','input',saved.maxTokens),concurrency=control('concurrency','select');
       tokens.type='number';tokens.min=1024;tokens.max=65536;tokens.required=true;
       for(let i=1;i<=3;i++)concurrency.add(new Option(i+' 个任务',i));
       concurrency.value=saved.concurrency;
-      const pair=row(el('div'),el('div'));
-      field(pair.firstChild,'最多输出 Token',tokens);field(pair.lastChild,'并发数',concurrency);
-      box.append(pair);
+      pair('每轮输出上限（Token）',tokens,'并发数',concurrency);
+      const clear=check('clear-key','删除旧版本保存在本机的独立 API 密钥');
+      if(saved.hasKey)box.append(clear.label);
       async function commit(test) {
         if(!tokens.reportValidity())return;
-        const cfg={mode:mode.value,root:root.value.trim(),maxTokens:tokens.valueAsNumber,concurrency:Number(concurrency.value)};
-        if(cfg.mode==='dsh')Object.assign(cfg,{provider:provider.value.trim(),model:model.value.trim()});
-        if(cfg.mode==='api')Object.assign(cfg,{baseURL:baseURL.value.trim(),apiModel:apiModel.value.trim(),
-          ...(key.value.trim() && {apiKey:key.value.trim()}),clearKey:clear.input.checked});
+        if(!presets.some(p=>p.value===permission.value)) {
+          permission.focus();throw new Error('请等待 DSH 权限加载完成并选择可用权限。');
+        }
+        if(!confirm.label.hidden && !confirm.input.checked) {
+          confirm.input.focus();throw new Error('请先确认访问权限，或改为只读。');
+        }
+        const cfg={mode:mode.value,...chosen(),root:root.value.trim(),workspaceDir:workspace.value.trim(),
+          permissionMode:permission.value,thinking:thinking.value,maxTokens:tokens.valueAsNumber,
+          concurrency:Number(concurrency.value),...(clear.input.checked && {clearKey:true})};
         save.disabled=testButton.disabled=true;
         try {
           success(status,'正在保存…');
           await rpc('lessonSettings',cfg);
-          key.value='';
           const {settings,error,root:path}=await readInfo(true);
           if(!live(box))return;
           directory.textContent='当前目录　'+path;
-          warning.remove();
-          clear.input.checked=false;clear.label.hidden=!settings.hasKey;key.disabled=false;
-          key.placeholder=settings.hasKey?'留空保留现有密钥':'可选，本机模型可留空';
+          warning.remove();setup.remove();
+          if(!settings.hasKey){clear.label.remove();clear.input.checked=false;}
           if(error)throw new Error(error);
           if(test) {
-            success(status,'设置已保存，正在测试连接…');
+            success(status,'设置已保存，正在检查智能体配置…');
             await rpc('lessonTest');
-            if(live(box))success(status,'设置已保存，模型连接成功。');
+            if(live(box))success(status,'智能体配置通过检查，未发送模型请求。');
           } else {
             if(back)await back();else closeModal();
             toast('讲解设置已保存。');
@@ -229,11 +348,12 @@
         } finally {save.disabled=testButton.disabled=false;}
       }
       const save=button('保存设置',()=>commit(false),'primary small','lesson-save-settings');
-      const testButton=button('保存并测试',()=>commit(true),'secondary small','lesson-test');
+      const testButton=button('保存并检查',()=>commit(true),'secondary small','lesson-test');
       const footer=actions(testButton,save);
-      if(back && !info.error)footer.prepend(button('返回提问',()=>back()));
+      if(back && !info.error && !saved.needsSetup)footer.prepend(button('返回提问',()=>back()));
       box.append(footer);const status=sheet('讲解设置',box);
-      box.closest('dialog').addEventListener('close',()=>{key.value='';},{once:true});
+      save.disabled=testButton.disabled=true;
+      loadEfforts();void loadCatalog();
     }
 
     async function templates() {

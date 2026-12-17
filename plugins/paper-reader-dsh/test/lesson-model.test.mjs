@@ -1,16 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises';
-import { createServer } from 'node:http';
-import { once } from 'node:events';
+import { mkdtemp, readFile, rm, writeFile, mkdir, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { createLessonModels } from '../dsh/lesson-model.mjs';
 
-const messages=[{role:'system',content:'请生成教程。'},{role:'user',content:'解释原文'}];
-const key='fake-test-key';
-async function setup(t,ctx={}) {
-  const root=await mkdtemp(path.join(tmpdir(),'reader-lesson-model-'));
+async function setup(t) {
+  const root=await mkdtemp(path.join(tmpdir(),'reader-lesson-agent-'));
   const previous=process.env.DSH_HOME;
   process.env.DSH_HOME=root;
   t.after(async()=>{
@@ -18,108 +14,126 @@ async function setup(t,ctx={}) {
     else process.env.DSH_HOME=previous;
     await rm(root,{recursive:true,force:true,maxRetries:3});
   });
-  return {models:createLessonModels(ctx),root};
+  const events=new Map(),calls=[],created=[],traces=[];
+  const emit=(type,...args)=>{for (const fn of events.get(type)||[]) fn(...args);};
+  const active={provider:'A',model:'one',reasoningEffort:'low'};
+  const options=['read-only','workspace-write'].map(value=>({value,name:value}));
+  const ctx={
+    get(key){return this[key];},
+    on(name,fn){
+      if (!events.has(name)) events.set(name,new Set());
+      const set=events.get(name);
+      set.add(fn);
+      return ()=>set.delete(fn);
+    },
+    agentDefaultModel:{currentSelection:()=>active},
+    llm:{
+      listProviders:()=>[{id:'A'},{id:'offline'}],
+      async listModels(id) {
+        if (id==='offline') throw new Error('offline');
+        return [{id:'two',name:'Two'}];
+      },
+      async resolveModelInfo() {return {reasoning:{efforts:[{id:'low'},{id:'high'}],defaultEffort:'high'}};},
+      async resolveCallConfig(req) {
+        if (req.reasoningEffort==='bad') throw new Error('private provider error');
+        calls.push(req);
+      }
+    },
+    workspaceRegistry:{list:()=>[{title:'Demo',path:root,sessionIds:['private']}]},
+    permissionPresets:{
+      catalog:()=>({options}),resolve:value=>({sandbox:value,approval:'ask'}),
+      set:(session,name)=>{session.permission=name;traces.push(name);},
+      current:session=>session.permission
+    },
+    agentPresets:{async resolve(){return {id:'default'};},async mount(_,preset){traces.push('mount '+preset);}},
+    agents:{
+      async create(request) {
+        created.push(request);
+        await request.setup({});
+        const session={seq:0,id:request.sessionId};
+        const agent={session,status:'idle',whenIdle:async()=>{},
+          followup(msg){
+            traces.push(msg);
+            emit('session/event',session,{type:'tool/call',data:{name:'web_search',arguments:'private'}});
+            const content=[{type:'thinking',text:'PRIVATE'},{type:'text',text:'<html>One</html>'}];
+            emit('session/event',session,{type:'assistant/message',data:{message:{content}}});
+            emit('session/event',session,{type:'turn/end',data:{reason:{kind:'completed'}}});
+            emit('session/event',{}, {type:'assistant/message',data:{message:{content:[]}}});
+          },
+          cancel(){traces.push('cancel');}
+        };
+        this.get=id=>id===session.id?agent:null;
+        return {agent,dispose:async()=>traces.push('dispose')};
+      }
+    }
+  };
+  return {models:createLessonModels(ctx),ctx,root,active,calls,created,traces,events};
 }
 
-test('DSH catalog, fixed lesson routes, final text only and independent retries',async t=>{
-  const calls=[];
-  const active={provider:'A',model:'one'};
-  const ctx={agentDefaultModel:{currentSelection:()=>active},llm:{
-    listProviders:()=>[{id:'A'},{id:'unavailable'}],
-    async listModels(id) {
-      if (id==='unavailable') throw new Error('provider offline');
-      return [{id:'two',name:'Two'}];
-    },
-    async prepareCall(config) {
-      calls.push(config);
-      return {config,async *stream(options) {
-        assert.equal(options.system,messages[0].content);
-        assert.equal(options.messages[0].content[0].text,messages[1].content);
-        assert.equal(options.tools,undefined);
-        yield {type:'block-end',index:2,block:{type:'text',text:'内容'}};
-        yield {type:'block-end',index:1,block:{type:'thinking',text:'secret'}};
-        yield {type:'block-end',index:0,block:{type:'text',text:'<think>secret</think>讲解'}};
-        yield {type:'finish',reason:{kind:'stop'}};
-      }};
-    }
-  }};
-  const {models}=await setup(t,ctx);
-  assert.deepEqual((await models.catalog()).models,[{provider:'A',model:'one',label:'one'},
-    {provider:'A',model:'two',label:'Two'}]);
-  const first=await models.prepare();
-  active.model='stale';
-  await models.save({mode:'dsh',provider:'A',model:'two',maxTokens:16384});
-  const second=await models.prepare(active);
-  for (const model of [first,second,first]) assert.equal(await model.complete(messages),'讲解内容');
-  assert.deepEqual(calls.map(c=>[c.model,c.maxTokens]),[['one',8192],['two',16384],['one',8192]]);
-  await models.save({mode:'current'});
-  assert.match((await models.prepare({provider:'B',model:'chosen'})).label,/chosen/);
+test('model capabilities, original workspace presets and config checks do not start an agent',async t=>{
+  const {models,created,root,calls}=await setup(t);
+  const catalog=await models.catalog();
+  assert.deepEqual(catalog.workspaces,[{name:'Demo',path:root}]);
+  assert.deepEqual(catalog.models.map(m=>m.model),['one','two']);
+  assert.equal(catalog.permissions[0].sandbox,'read-only');
+  assert.equal((await models.efforts({})).current,'low');
+  assert.equal((await models.efforts({provider:'A',model:'two'})).current,'high');
+  assert.equal((await models.settings()).permissionMode,'read-only');
+  await models.test();
+  assert.equal(calls[0].reasoningEffort,'low');
+  assert.equal(created.length,0);
+  await assert.rejects(models.save({permissionMode:'not-registered'}),/权限/);
+  await assert.rejects(models.save({workspaceDir:path.join(root,'absent')}),/工作区/);
+  await assert.rejects(models.save({mode:'api'}),/DSH/);
+  await assert.rejects(models.save({concurrency:8}),/并发/);
+  await models.save({thinking:'bad'});
+  await assert.rejects(models.test(),/思考等级/);
+  assert.equal(created.length,0);
 });
 
-test('invalid settings never persist, DSH cancellation does not wait for a stalled adapter',async t=>{
-  const ctx={llm:{prepareCall:()=>new Promise(()=>{})}};
-  const {models}=await setup(t,ctx);
-  const defaults=await models.settings();
-  for (const patch of [{mode:'dsh'},{mode:'api'},{mode:'unknown'},{maxTokens:42},{concurrency:4},
-    {root:'../outside'},{baseURL:'http://example.org/'},{baseURL:'https://example.org?token=1'},
-    {baseURL:'https://user:secret@example.org'},{apiKey:key}]) await assert.rejects(models.save(patch));
-  assert.deepEqual(await models.settings(),defaults);
-  await assert.rejects(models.prepare(),/DSH/);
-  const session=await models.prepare({provider:'X',model:'Y'});
-  const ctrl=new AbortController();
-  const pending=session.complete(messages,ctrl.signal);
-  ctrl.abort();
-  await assert.rejects(pending,/取消/);
-});
-
-test('OpenAI-compatible local generation, endpoint-bound keys and safe failures',async t=>{
-  const {models,root}=await setup(t);
-  const requests=[];
-  const server=createServer(async(req,res)=>{
-    let body='';
-    for await (const data of req) body+=data;
-    const input=JSON.parse(body);
-    requests.push({url:req.url,key:req.headers.authorization,body:input});
-    if (input.model==='bad') {res.writeHead(401);res.end(key);return;}
-    if (input.model==='redirect') {res.writeHead(307,{Location:'/redirected'});res.end();return;}
-    res.end(JSON.stringify({choices:[{message:{content:input.model==='echo'?key:'<h1>答案</h1>'},
-      finish_reason:input.model==='short'?'length':'stop'}]}));
-  });
-  server.listen(0,'127.0.0.1');
-  await once(server,'listening');
-  t.after(()=>{server.close();server.closeAllConnections();});
-  const endpoint='http://127.0.0.1:'+server.address().port+'/v1';
-  const cfg=await models.save({mode:'api',baseURL:endpoint+'/chat/completions/',apiModel:'example',
-    apiKey:key,root:path.join(root,'讲解'),maxTokens:12000,concurrency:2});
-  assert.equal(cfg.baseURL,endpoint);
-  assert.equal(cfg.hasKey,true);
-  assert.ok(!JSON.stringify(cfg).includes(key));
-  const saved=await readFile(cfg.configFile,'utf8');
-  assert.ok(!saved.includes(key));
-  const folder=path.dirname(cfg.configFile);
-  if (process.platform!=='win32') assert.equal((await stat(path.join(folder,'lessons-api.key'))).mode&0o077,0);
-  const old=await models.prepare();
-  const reloaded=createLessonModels({});
-  assert.deepEqual(await reloaded.settings(),cfg);
-  assert.deepEqual(await models.test(),{ok:true});
-  assert.equal(requests[0].key,'Bearer '+key);
-  assert.equal(requests[0].url,'/v1/chat/completions');
-  assert.ok(!JSON.stringify(requests[0].body).includes('解释原文'));
-  for (const [apiModel,re] of [['bad',/HTTP 401/],['echo',/无效/],['short',/截断/],['redirect',/失败/]]) {
-    await models.save({apiModel,apiKey:''});
-    await assert.rejects((await models.prepare()).complete(messages),err=>re.test(err.message)&&!err.message.includes(key));
+test('one side session owns research and correction, with isolated model, permissions, activity and cleanup',async t=>{
+  const {models,root,active,created,traces,events}=await setup(t);
+  const cfg=await models.save({workspaceDir:root,permissionMode:'workspace-write',thinking:'high',maxTokens:4000});
+  const task=await models.prepare(null,cfg);
+  active.model='changed';
+  const controller=new AbortController(),updates=[];
+  for (const content of ['Research this','Repair this']) {
+    const reply=await task.complete([{content}],controller.signal,data=>updates.push(data));
+    assert.equal(reply,'<html>One</html>');
   }
-  assert.ok(requests.every(r=>r.url==='/v1/chat/completions'));
-  await writeFile(cfg.configFile,saved.replace('/v1','/other'));
-  assert.equal((await reloaded.settings()).hasKey,false);
-  const changed=await models.save({baseURL:endpoint+'/another'});
-  assert.equal(changed.hasKey,false);
-  await (await models.prepare()).complete(messages);
-  assert.equal(requests.at(-1).key,undefined);
-  assert.equal(await old.complete(messages),'<h1>答案</h1>');
-  assert.deepEqual(requests.at(-1),{url:'/v1/chat/completions',key:'Bearer '+key,
-    body:{model:'example',messages,max_tokens:12000,stream:false}});
-  await models.save({apiKey:key});
-  assert.equal((await models.save({clearKey:true})).hasKey,false);
-  assert.deepEqual(await readdir(folder),['lessons.json']);
+  assert.equal(created.length,1);
+  assert.deepEqual(created[0].agentOptions,{provider:'A',model:'one',reasoningEffort:'high',maxTokens:4000});
+  assert.equal(created[0].meta.origin,'side');
+  assert.equal(created[0].meta.cwd,root);
+  assert.deepEqual(traces.slice(0,2),['mount default','workspace-write']);
+  assert.equal(traces[2].role,'user');
+  assert.equal(traces[3].content[0].text,'Repair this');
+  assert.match(JSON.stringify(updates),/web_search/);
+  assert.doesNotMatch(JSON.stringify(updates),/private/i);
+  controller.abort();
+  await task.dispose();
+  assert.deepEqual(traces.slice(-2),['cancel','dispose']);
+  for (const listeners of events.values()) assert.equal(listeners.size,0);
+});
+
+test('never redirects legacy API lessons or falls back to raw LLM access',async t=>{
+  const {models,root,ctx,created}=await setup(t);
+  const dir=path.join(root,'paper-reader');
+  const file=path.join(dir,'lessons.json'),key=path.join(dir,'lessons-api.key');
+  await mkdir(dir);
+  await writeFile(file,JSON.stringify({mode:'api',baseURL:'https://example.invalid',root}));
+  await writeFile(key,'UNREADABLE AS JSON');
+  const cfg=await models.settings();
+  assert.ok(cfg.needsSetup && cfg.hasKey);
+  assert.equal(cfg.root,root);
+  assert.equal(cfg.baseURL,undefined);
+  await assert.rejects(models.test(),/原独立 API/);
+  await models.save({mode:'current'});
+  assert.equal(await readFile(key,'utf8'),'UNREADABLE AS JSON');
+  assert.doesNotMatch(await readFile(file,'utf8'),/example.invalid|UNREADABLE/);
+  await models.save({clearKey:true});
+  await assert.rejects(stat(key),{code:'ENOENT'});
+  delete ctx.agents;
+  await assert.rejects(models.test(),/未提供智能体/);
+  assert.equal(created.length,0);
 });

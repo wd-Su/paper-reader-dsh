@@ -654,7 +654,7 @@
       const React = require2("react");
       const h = React.createElement;
       const panelId = "paper-reader";
-      const modelMethods = /* @__PURE__ */ new Set(["preview", "ask", "imageModels", "lessonModels", "lessonStart", "lessonTest", "lessonRetry"]);
+      const modelMethods = /* @__PURE__ */ new Set(["preview", "ask", "imageModels", "lessonModels", "lessonEfforts", "lessonStart", "lessonTest", "lessonRetry"]);
       const allowedMethods = /* @__PURE__ */ new Set([
         "lessonInfo",
         "lessonSettings",
@@ -663,6 +663,7 @@
         "lessonDeleteTemplate",
         "lessonJobs",
         "lessonCancel",
+        "lessonAnswer",
         "lessonRead",
         "lessonOpen",
         "lessonEdit",
@@ -723,7 +724,7 @@
         const session = Object.values(byId).find((row) => row.retainedBy.mainView > 0);
         if (!session || !ctx.sessions.binding(session.id)) return void 0;
         const selected = ctx.modelDirectories.directoryFor(session.id).store.getSnapshot().current;
-        return selected ? { provider: selected.provider, model: selected.model } : void 0;
+        return selected ? { provider: selected.provider, model: selected.model, reasoningEffort: selected.reasoningEffort } : void 0;
       }
       const paperId = /^[a-f0-9]{64}$/;
       const paperUri = /我正在阅读的论文位置：paper-reader:\/\/document\/([a-f0-9]{64})(?:#page=(\d+))?(?=\s|$)/g;

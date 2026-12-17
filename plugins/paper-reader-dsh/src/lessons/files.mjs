@@ -70,6 +70,7 @@ export async function prepareDirectory(root,doc) {
   const probe=path.join(pathToPaper,'.paper-reader-'+newId()+'.tmp');
   await writeFile(probe,'',{flag:'wx',mode:0o600});
   await unlink(probe);
+  return pathToPaper;
 }
 
 async function custom(root,id) {

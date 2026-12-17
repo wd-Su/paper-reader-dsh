@@ -1,28 +1,14 @@
-import { execFile } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { lstat, mkdir, open, readFile, rename, unlink } from 'node:fs/promises';
+import { lstat, mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import path from 'node:path';
-import { promisify } from 'node:util';
 import { localPath } from '../storage-paths.mjs';
 
-const defaults={root:'',mode:'current',provider:'',model:'',baseURL:'',apiModel:'',maxTokens:8192,concurrency:1};
-const validKey=value=>typeof value==='string' && /^[\x21-\x7e]{1,4096}$/.test(value);
-const execute=promisify(execFile);
+const defaults={root:'',mode:'current',provider:'',model:'',workspaceDir:'',permissionMode:'read-only',
+  thinking:'',maxTokens:8192,concurrency:1};
 
-function baseURL(value) {
-  if (!value) return '';
-  let url;
-  try {url=new URL(value);} catch {throw new Error('请输入完整的 API Base URL。');}
-  const local=['localhost','127.0.0.1','[::1]'].includes(url.hostname);
-  if ((url.protocol!=='https:' && !(local && url.protocol==='http:')) || url.username || url.password ||
-      !/^https?:\/\//i.test(value) || /[\s\\?#]/.test(value))
-    throw new Error('API 地址请用 HTTPS 或本机 HTTP，不能带登录信息、查询参数或片段。');
-  return url.href.replace(/\/+$/,'').replace(/\/chat\/completions$/,'');
-}
-
-// Whitelist public fields. Secrets, backend responses and unknown JSON keys
-// must never cross the reader bridge in a settings response.
+// Only these settings may cross the reader bridge. RC4 API credentials are
+// never opened by the agent. Changing providers requires an explicit save.
 function normalized(input) {
   if (!input || typeof input!=='object' || Array.isArray(input)) throw new Error('讲解设置无效。');
   const cfg={...defaults};
@@ -31,16 +17,16 @@ function normalized(input) {
     const value=input[name];
     if (typeof defaults[name]==='number') cfg[name]=value;
     else {
-      const limit=name==='root'?32768:name==='baseURL'?2048:240;
+      const limit=['workspaceDir','root'].includes(name)?32768:240;
       if (typeof value!=='string' || value.length>limit || /[\x00-\x1f]/.test(value))
         throw new Error('讲解设置中的文本过长或包含无效字符。');
       cfg[name]=value.trim();
     }
   }
-  if (!['current','dsh','api'].includes(cfg.mode)) throw new Error('请选择有效的模型来源。');
+  if (!['current','dsh'].includes(cfg.mode)) throw new Error('请选择 DSH 智能体使用的模型。');
   if (cfg.root) cfg.root=localPath(cfg.root);
-  cfg.baseURL=baseURL(cfg.baseURL);
-  if (cfg.mode==='api' && (!cfg.baseURL || !cfg.apiModel)) throw new Error('请填写独立 API 的地址和模型名称。');
+  if (cfg.workspaceDir) cfg.workspaceDir=localPath(cfg.workspaceDir);
+  if (!cfg.permissionMode) throw new Error('请选择智能体权限。');
   if (cfg.mode==='dsh' && (!cfg.provider || !cfg.model)) throw new Error('请选择 DSH 的提供商和模型。');
   if (!Number.isInteger(cfg.maxTokens) || cfg.maxTokens<1024 || cfg.maxTokens>65536)
     throw new Error('输出上限应为 1024 到 65536 之间的整数。');
@@ -49,40 +35,9 @@ function normalized(input) {
   return cfg;
 }
 
-async function jsonFile(file,secret=false) {
-  try {
-    const stat=await lstat(file);
-    if (!stat.isFile() || stat.size>256*1024 || (secret && process.platform!=='win32' && (stat.mode & 0o077)))
-      throw new Error();
-    return JSON.parse((await readFile(file,'utf8')).replace(/^\uFEFF/,''));
-  } catch(error) {
-    if (error.code==='ENOENT') return null;
-    throw new Error('无法读取讲解配置，请检查文件内容和权限。'+file);
-  }
-}
-
-async function restrictWindowsKey(file) {
-  // NTFS ignores mode 0600. Set an owner-only DACL on the empty temporary
-  // file before writing. Never pass the secret to a child process.
-  const bin=path.join(process.env.SystemRoot || 'C:\\Windows','System32');
-  const options={windowsHide:true,timeout:10000};
-  const {stdout}=await execute(path.join(bin,'whoami.exe'),['/user','/fo','csv','/nh'],options);
-  const sid=stdout.match(/\bS-1-(?:\d+-)+\d+\b/i)?.[0];
-  if (!sid) throw new Error();
-  await execute(path.join(bin,'icacls.exe'),[file,'/inheritance:r','/grant:r','*'+sid+':F'],options);
-}
-
-async function replace(file,data,secret=false) {
-  const temp=path.join(path.dirname(file),'.paper-reader-'+randomUUID()+'.tmp');
-  const handle=await open(temp,'wx',0o600);
-  try {
-    try {
-      if (secret && process.platform==='win32') await restrictWindowsKey(temp);
-      await handle.writeFile(JSON.stringify(data,null,2)+'\n');
-      await handle.sync();
-    } finally {await handle.close();}
-    await rename(temp,file);
-  } finally {await unlink(temp).catch(error=>{if(error.code!=='ENOENT') throw error;});}
+async function entry(file) {
+  try {return await lstat(file);}
+  catch(error) {if (error.code!=='ENOENT') throw error;}
 }
 
 export function lessonSettings(home=process.env.DSH_HOME || path.join(homedir(),'.dsh')) {
@@ -91,34 +46,36 @@ export function lessonSettings(home=process.env.DSH_HOME || path.join(homedir(),
   const keyFile=path.join(directory,'lessons-api.key');
   let pending=Promise.resolve();
   async function load() {
-    const cfg=normalized(await jsonFile(configFile) ?? {});
-    const secret=await jsonFile(keyFile,true);
-    // Binding to the whole normalized endpoint also protects against an
-    // out-of-band config edit or an interrupted two-file save.
-    const apiKey=secret?.baseURL===cfg.baseURL && validKey(secret.key) ? secret.key : '';
-    return {settings:{...cfg,configFile,hasKey:Boolean(apiKey)},apiKey};
+    const stat=await entry(configFile);
+    let raw={};
+    if (stat) {
+      if (!stat.isFile() || stat.size>256*1024) throw new Error('讲解设置文件无效。');
+      try {raw=JSON.parse((await readFile(configFile,'utf8')).replace(/^\uFEFF/,''));}
+      catch {throw new Error('无法读取讲解设置，请检查 '+configFile);}
+    }
+    const needsSetup=raw?.mode==='api';
+    if (needsSetup) raw.mode='current';
+    return {...normalized(raw),configFile,needsSetup,hasKey:!!(await entry(keyFile))?.isFile()};
   }
-  async function write(patch) {
+  async function save(patch,validate) {
     if (!patch || typeof patch!=='object' || Array.isArray(patch)) throw new Error('讲解设置无效。');
-    const previous=normalized(await jsonFile(configFile) ?? {});
+    const previous=await load();
+    if (previous.needsSetup && !patch.mode) throw new Error('请先在讲解设置中选择 DSH 模型。');
     const next=normalized({...previous,...patch});
-    const key=patch.apiKey ?? '';
-    if (key!=='' && (!validKey(key) || !next.baseURL || patch.clearKey))
-      throw new Error('请检查 API 密钥及其对应的地址。');
+    await validate?.(next);
+    const temp=path.join(directory,'.paper-reader-'+randomUUID()+'.tmp');
+    await mkdir(directory,{recursive:true,mode:0o700});
     try {
-      await mkdir(directory,{recursive:true,mode:0o700});
-      if (key) await replace(keyFile,{baseURL:next.baseURL,key},true);
-      else if (patch.clearKey===true || next.baseURL!==previous.baseURL) {
-        await unlink(keyFile).catch(error=>{if(error.code!=='ENOENT') throw error;});
-      }
-      await replace(configFile,next);
-    } catch {throw new Error('无法保存讲解设置，请检查本机配置目录和密钥文件权限。');}
-    return (await load()).settings;
+      await writeFile(temp,JSON.stringify(next,null,2)+'\n',{flag:'wx',mode:0o600,flush:true});
+      await rename(temp,configFile);
+    } finally {await unlink(temp).catch(()=>{});}
+    if (patch.clearKey===true && previous.hasKey) await unlink(keyFile);
+    return load();
   }
   return {
     async read() {await pending;return load();},
-    save(patch) {
-      const task=pending.then(()=>write(patch));
+    save(patch,validate) {
+      const task=pending.then(()=>save(patch,validate));
       pending=task.catch(()=>{});
       return task;
     }

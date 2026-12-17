@@ -20,6 +20,9 @@
 @keyframes lesson-spin {to{transform:rotate(1turn)}}
 @media(prefers-reduced-motion:reduce){.lesson-spinner {animation:none}}
 #library-lesson-jobs,#reader-lesson-jobs {gap:4px;color:var(--purple);font-variant-numeric:tabular-nums}
+:is(#library-lesson-jobs,#reader-lesson-jobs,#lesson-jobs).lesson-waiting {
+  background:light-dark(#fff1d6,#4b381e);color:light-dark(#8a5006,#ffd38b)
+}
 #lesson-launch.lesson-busy {background:var(--tint)}
 #lesson-new {margin-right:auto;justify-content:center;font-weight:500;gap:4px;padding-inline:9px}
 .lesson-tools {padding-block:14px 12px;gap:4px}
@@ -55,7 +58,24 @@
 .lesson-meta button {font-size:12px;padding:5px 8px;flex:none}
 .lesson-meta span {display:flex;align-items:center;gap:6px}
 .lesson-job .lesson-meta button:hover {background:var(--surface)}
-.lesson-tasks .lesson-job .lesson-meta button {background:var(--tint);color:var(--purple)}
+.lesson-tasks .lesson-job .lesson-meta button:not(.primary) {background:var(--tint);color:var(--purple)}
+.lesson-job .lesson-meta .lesson-review:hover {background:var(--purple);filter:brightness(.94)}
+.lesson-activity {padding:0 0 0 12px;list-style:disc;margin:5px 0 9px;color:var(--muted);font-size:12px}
+.lesson-activity li::marker {color:var(--teal)}
+.lesson-activity li {white-space:pre-wrap;overflow-wrap:anywhere}
+.lesson-request-detail {
+  white-space:pre-wrap;overflow-wrap:anywhere;padding:10px;border-radius:7px;background:var(--bg);
+  font:12px/1.65 ui-monospace,Consolas,monospace;margin:10px 0;
+}
+.lesson-question-set {border:none;border-top:1px solid var(--edge);padding:8px 0 0;min-width:0;margin:16px 0 0}
+.lesson-question-set legend {float:left;font-weight:600;width:100%;white-space:pre-wrap;margin-bottom:5px}
+.lesson-question-set legend+* {clear:both}
+.lesson-option {display:flex;align-items:flex-start;gap:9px;border:1px solid var(--edge);border-radius:7px;
+  margin-top:6px;padding:8px 11px;cursor:pointer;white-space:pre-wrap}
+.lesson-option:is(:hover,:has(:checked)) {border-color:var(--purple);background:var(--tint)}
+.lesson-option input {flex:none;margin:4px 0 0}
+.lesson-option small {display:block;font-size:12px;color:var(--muted)}
+.lesson-question-set textarea {margin-top:7px}
 
 /* Keep the embedded document mounted when the user expands or shrinks it. */
 #reader-notebook:has(.lesson-viewing:not([hidden])) {
@@ -84,11 +104,18 @@
 }
 #sheet-modal[open]:has(.lesson-template-preview) {width:min(1040px,100% - 20px)}
 .lesson-sheet :is(.field-label,summary) {font-size:13px;font-weight:550;margin-top:14px}
-.lesson-sheet :is(input:not([type=checkbox]),textarea,select) {
+.lesson-sheet :is(input:not([type=checkbox],[type=radio]),textarea,select) {
   min-width:0;width:100%;padding:8px 10px;background:var(--surface);color:var(--ink);
   border:1px solid var(--edge);border-radius:7px;font:inherit;
 }
-.lesson-sheet .lesson-row>:is(select,input,div) {flex:1}
+.lesson-sheet .lesson-row>:is(select,input,div) {flex:1;min-width:0}
+.lesson-settings>.field-label:first-child {margin-top:0}
+.lesson-settings select:disabled {color:var(--muted);background:var(--bg)}
+.lesson-settings .lesson-row>#lesson-workspace-list {flex:0 0 32%;text-overflow:ellipsis}
+.lesson-agent-summary {padding:8px 11px;border-radius:7px;background:var(--tint);margin-top:12px}
+.lesson-agent-summary strong {font-size:12px;font-weight:550;color:var(--purple)}
+.lesson-agent-summary .meta {margin-top:1px}
+.lesson-settings>.dialog-actions {padding-top:10px;border-top:1px solid var(--edge)}
 .lesson-sheet .lesson-row>button {flex:none}
 .lesson-sheet .lesson-row:has(>input) {margin-top:7px}
 .lesson-sheet .lesson-check {display:flex;gap:6px;align-items:center;margin-top:10px}
@@ -113,7 +140,6 @@
 .lesson-templates .lesson-row .meta {margin:0}
 .lesson-template-preview summary {color:var(--purple);cursor:pointer}
 .lesson-template-preview details p {white-space:pre-wrap;line-height:1.8}
-#lesson-pages+.meta {margin-top:12px}
 @media(max-width:720px){
   .paper-head #reader-lesson-jobs {display:none}
   #reader-notebook:has(.lesson-viewing:not([hidden])) {width:100%}
@@ -126,4 +152,7 @@
   .lesson-submit #lesson-configure {flex-basis:100%}
   .lesson-submit #lesson-start {width:100%}
   .lesson-templates .lesson-row .meta {display:none}
+  .lesson-settings .lesson-row .field-label {font-size:12px}
+  .lesson-settings .lesson-row:has(#lesson-mode) {display:block}
+  .lesson-settings .lesson-row:has(#lesson-workspace-list) {flex-direction:column}
 }
